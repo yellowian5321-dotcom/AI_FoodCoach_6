@@ -1,0 +1,401 @@
+package com.example.ai_foodcoach.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
+import androidx.fragment.app.Fragment
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.lifecycleScope
+import com.example.ai_foodcoach.R
+import com.example.ai_foodcoach.data.UserPrefs
+import com.example.ai_foodcoach.database.WorkoutDatabaseHelper
+import com.example.ai_foodcoach.databinding.FragmentHomeBinding
+import com.example.ai_foodcoach.health.HealthConnectManager
+import com.google.android.material.card.MaterialCardView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Calendar
+import kotlin.math.roundToInt
+
+class HomeFragment : Fragment() {
+
+    private var _binding: FragmentHomeBinding? = null
+    private val binding get() = _binding!!
+
+    private lateinit var prefs: UserPrefs
+    private lateinit var workoutDatabase: WorkoutDatabaseHelper
+    private lateinit var healthConnectManager: HealthConnectManager
+    private var healthConnectClient: HealthConnectClient? = null
+    private lateinit var permissionLauncher: ActivityResultLauncher<Set<String>>
+
+    private var permissionRequestedThisSession = false
+    private var midnightRefreshJob: Job? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        permissionLauncher = registerForActivityResult(
+            PermissionController.createRequestPermissionResultContract()
+        ) { grantedPermissions ->
+            if (grantedPermissions.containsAll(healthConnectManager.permissions)) {
+                showToast("健康資料權限已允許")
+                syncHealthData()
+            } else {
+                showToast("未允許完整健康資料權限")
+                refreshHomeUi()
+                loadTodayWorkoutSummary()
+            }
+        }
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentHomeBinding.inflate(inflater, container, false)
+
+        prefs = UserPrefs(requireContext())
+        workoutDatabase = WorkoutDatabaseHelper(requireContext().applicationContext)
+        healthConnectManager = HealthConnectManager(requireContext())
+        healthConnectClient = healthConnectManager.createClient()
+
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        prefs.saveFakeWeightHistoryIfEmpty()
+
+        setupButtons()
+        setupWorkoutCardNavigation()
+        refreshHomeUi()
+        loadTodayWorkoutSummary()
+        checkHealthConnectAndSync()
+    }
+
+    private fun setupButtons() {
+        binding.btnPhotoAnalyze.setOnClickListener {
+            parentFragmentManager.beginTransaction()
+                .replace(R.id.fragmentContainer, CameraFragment())
+                .addToBackStack(null)
+                .commit()
+        }
+
+        binding.btnCoach.setOnClickListener {
+            parentFragmentManager.beginTransaction()
+                .replace(R.id.fragmentContainer, CoachFragment())
+                .addToBackStack(null)
+                .commit()
+        }
+
+        binding.btnHistory.setOnClickListener {
+            parentFragmentManager.beginTransaction()
+                .replace(R.id.fragmentContainer, HistoryFragment())
+                .addToBackStack(null)
+                .commit()
+        }
+
+        binding.cardWeight.setOnClickListener {
+            parentFragmentManager.beginTransaction()
+                .replace(R.id.fragmentContainer, AddWeightFragment())
+                .addToBackStack(null)
+                .commit()
+        }
+    }
+
+    /**
+     * 不需要修改 fragment_home.xml：
+     * 從運動熱量文字往外尋找最近的 MaterialCardView，讓整張運動卡都能點擊。
+     * 如果目前版面外層不是 MaterialCardView，仍可點擊熱量或運動時間進入。
+     */
+    private fun setupWorkoutCardNavigation() {
+        val openWorkoutHistory = View.OnClickListener {
+            parentFragmentManager.beginTransaction()
+                .replace(R.id.fragmentContainer, WorkoutHistoryFragment())
+                .addToBackStack(null)
+                .commit()
+        }
+
+        binding.txtExerciseKcal.setOnClickListener(openWorkoutHistory)
+        binding.txtExerciseTime.setOnClickListener(openWorkoutHistory)
+
+        findNearestMaterialCard(binding.txtExerciseKcal)?.apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener(openWorkoutHistory)
+        }
+    }
+
+    private fun findNearestMaterialCard(startView: View): MaterialCardView? {
+        var currentParent = startView.parent
+
+        while (currentParent is View) {
+            if (currentParent is MaterialCardView) {
+                return currentParent
+            }
+            currentParent = currentParent.parent
+        }
+
+        return null
+    }
+
+    private fun checkHealthConnectAndSync() {
+        when (healthConnectManager.getAvailabilityStatus()) {
+            HealthConnectClient.SDK_AVAILABLE -> {
+                healthConnectClient = healthConnectManager.createClient()
+                checkPermissionAndRead()
+            }
+
+            HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> {
+                showToast("請先安裝或更新 Health Connect")
+                openHealthConnectStore()
+                refreshHomeUi()
+                loadTodayWorkoutSummary()
+            }
+
+            HealthConnectClient.SDK_UNAVAILABLE -> {
+                showToast("這台手機無法使用 Health Connect")
+                refreshHomeUi()
+                loadTodayWorkoutSummary()
+            }
+        }
+    }
+
+    private fun checkPermissionAndRead() {
+        val client = healthConnectClient ?: return
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val hasPermissions = healthConnectManager.hasAllPermissions(client)
+
+                if (hasPermissions) {
+                    syncHealthData()
+                } else if (!permissionRequestedThisSession) {
+                    permissionRequestedThisSession = true
+                    permissionLauncher.launch(healthConnectManager.permissions)
+                } else {
+                    refreshHomeUi()
+                    loadTodayWorkoutSummary()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                showToast("檢查健康資料權限失敗")
+                refreshHomeUi()
+                loadTodayWorkoutSummary()
+            }
+        }
+    }
+
+    private fun syncHealthData() {
+        val client = healthConnectClient ?: return
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val hasPermissions = healthConnectManager.hasAllPermissions(client)
+
+                if (!hasPermissions) {
+                    if (!permissionRequestedThisSession) {
+                        permissionRequestedThisSession = true
+                        permissionLauncher.launch(healthConnectManager.permissions)
+                    }
+                    return@launch
+                }
+
+                val healthData = healthConnectManager.readTodayHealthData(client)
+
+                // Health Connect 資料仍保留在 UserPrefs，供首頁步數等功能使用。
+                // 首頁運動卡則改由 WorkoutDatabaseHelper 的當日運動紀錄計算。
+                prefs.saveHealthData(
+                    steps = healthData.steps,
+                    exerciseKcal = healthData.activeCalories,
+                    exerciseMinutes = healthData.exerciseMinutes,
+                    currentWeight = prefs.getCurrentWeightCard(),
+                    targetWeight = prefs.getTargetWeightValue()
+                )
+
+                refreshHomeUi()
+                loadTodayWorkoutSummary()
+            } catch (e: SecurityException) {
+                e.printStackTrace()
+                showToast("沒有健康資料存取權限")
+                refreshHomeUi()
+                loadTodayWorkoutSummary()
+            } catch (e: Exception) {
+                e.printStackTrace()
+                showToast("健康資料同步失敗：${e.message}")
+                refreshHomeUi()
+                loadTodayWorkoutSummary()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        refreshHomeUi()
+        loadTodayWorkoutSummary()
+        startMidnightRefreshTimer()
+    }
+
+    override fun onPause() {
+        midnightRefreshJob?.cancel()
+        midnightRefreshJob = null
+        super.onPause()
+    }
+
+    /**
+     * 只統計本機資料庫中「今天 00:00 到明天 00:00 前」的運動。
+     * 舊紀錄不會刪除；日期一換，今天查不到紀錄時首頁自然顯示 0。
+     */
+    private fun loadTodayWorkoutSummary() {
+        if (_binding == null) return
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                val (dayStart, nextDayStart) = getTodayRangeMillis()
+
+                val todayRecords = workoutDatabase.getAll().filter { record ->
+                    record.startTimeMillis >= dayStart &&
+                            record.startTimeMillis < nextDayStart
+                }
+
+                TodayWorkoutSummary(
+                    caloriesKcal = todayRecords.sumOf {
+                        it.caloriesKcal ?: 0.0
+                    }.roundToInt(),
+                    durationMinutes = todayRecords.sumOf {
+                        it.durationMinutes
+                    }
+                )
+            }
+
+            binding.txtExerciseKcal.text = "${summary.caloriesKcal} 卡"
+            binding.txtExerciseTime.text = formatMinutesToHourText(summary.durationMinutes)
+        }
+    }
+
+    private fun getTodayRangeMillis(): Pair<Long, Long> {
+        val dayStart = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        val nextDayStart = (dayStart.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_MONTH, 1)
+        }
+
+        return dayStart.timeInMillis to nextDayStart.timeInMillis
+    }
+
+    /**
+     * 若使用者讓主頁一直停在前景，跨過午夜後也會立即重新查詢新的一天。
+     */
+    private fun startMidnightRefreshTimer() {
+        midnightRefreshJob?.cancel()
+
+        midnightRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            while (true) {
+                val nextDayStart = getTodayRangeMillis().second
+                val waitMillis = (nextDayStart - System.currentTimeMillis() + 500L)
+                    .coerceAtLeast(1_000L)
+
+                delay(waitMillis)
+                loadTodayWorkoutSummary()
+            }
+        }
+    }
+
+    private fun refreshHomeUi() {
+        if (_binding == null) return
+
+        val currentKcal = prefs.getTodayTotalKcal()
+        val kcalGoal = prefs.getGoalKcal()
+        val userName = prefs.getUserName()
+        val showTips = prefs.getShowTips()
+        val steps = prefs.getSteps()
+        val currentWeight = prefs.getCurrentWeightCard()
+        val weightHistory = prefs.getWeightHistory()
+
+        binding.txtHello.text = "歡迎使用，$userName"
+        binding.txtKcal.text = "${currentKcal}\nkcal"
+        binding.txtLeft.text = "攝取：${currentKcal} kcal"
+        binding.txtRight.text = "目標：${kcalGoal} kcal"
+
+        val percent = if (kcalGoal <= 0) {
+            0f
+        } else {
+            (currentKcal.toFloat() / kcalGoal.toFloat()) * 100f
+        }
+
+        val clampedPercent = percent.coerceIn(0f, 100f)
+
+        binding.circleProgress.progress = clampedPercent.roundToInt()
+        binding.txtPercent.text = "${clampedPercent.roundToInt()}%"
+        binding.txtTips.visibility = if (showTips) View.VISIBLE else View.GONE
+
+        binding.txtStepsValue.text = "$steps 步"
+        binding.txtStepsHint.text = if (steps > 0) {
+            "今日步數紀錄"
+        } else {
+            "尚未同步步數"
+        }
+
+        binding.txtCurrentWeight.text = String.format("%.1f kg", currentWeight)
+        binding.weightChartView.setData(weightHistory)
+    }
+
+    private fun formatMinutesToHourText(minutes: Int): String {
+        val hours = minutes / 60
+        val remainMinutes = minutes % 60
+        return String.format("%d:%02d 小時", hours, remainMinutes)
+    }
+
+    private fun openHealthConnectStore() {
+        val packageName = HealthConnectManager.HEALTH_CONNECT_PACKAGE_NAME
+        val marketUri = Uri.parse("market://details?id=$packageName")
+        val marketIntent = Intent(Intent.ACTION_VIEW, marketUri).apply {
+            setPackage("com.android.vending")
+        }
+
+        try {
+            startActivity(marketIntent)
+        } catch (e: Exception) {
+            showToast("無法開啟 Health Connect 安裝頁面")
+        }
+    }
+
+    private fun showToast(message: String) {
+        if (!isAdded) return
+
+        Toast.makeText(
+            requireContext(),
+            message,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    override fun onDestroyView() {
+        midnightRefreshJob?.cancel()
+        midnightRefreshJob = null
+        super.onDestroyView()
+        _binding = null
+    }
+
+    private data class TodayWorkoutSummary(
+        val caloriesKcal: Int,
+        val durationMinutes: Int
+    )
+}

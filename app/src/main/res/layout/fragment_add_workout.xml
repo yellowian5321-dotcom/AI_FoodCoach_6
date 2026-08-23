@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<ScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F1016"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="18dp">
+
+        <TextView
+            android:id="@+id/txtPageTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="新增運動紀錄"
+            android:textColor="#FFFFFF"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/txtSource"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="資料來源：手動輸入"
+            android:textColor="#9CA3B2"
+            android:textSize="13sp" />
+
+        <TextView
+            style="@style/WorkoutFieldLabel"
+            android:text="運動名稱 *" />
+
+        <AutoCompleteTextView
+            android:id="@+id/etWorkoutName"
+            style="@style/WorkoutEditText"
+            android:completionThreshold="1"
+            android:popupBackground="#2A2E39"
+            android:hint="輸入或選擇：跑步、深蹲、羽球"
+            android:inputType="textCapSentences" />
+
+        <TextView
+            style="@style/WorkoutFieldLabel"
+            android:text="分類" />
+
+        <Spinner
+            android:id="@+id/spinnerCategory"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="#222630"
+            android:paddingHorizontal="12dp"
+            android:spinnerMode="dropdown" />
+
+        <TextView
+            style="@style/WorkoutFieldLabel"
+            android:text="訓練部位" />
+
+        <Spinner
+            android:id="@+id/spinnerBodyPart"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="#222630"
+            android:paddingHorizontal="12dp"
+            android:spinnerMode="dropdown" />
+
+        <TextView
+            style="@style/WorkoutFieldLabel"
+            android:text="開始日期與時間" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDate"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:backgroundTint="#252934"
+                android:text="選擇日期"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                app:cornerRadius="12dp" />
+
+            <Space
+                android:layout_width="10dp"
+                android:layout_height="1dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTime"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:backgroundTint="#252934"
+                android:text="選擇時間"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                app:cornerRadius="12dp" />
+
+        </LinearLayout>
+
+        <TextView
+            style="@style/WorkoutFieldLabel"
+            android:text="運動時間（分鐘）*" />
+
+        <EditText
+            android:id="@+id/etDuration"
+            style="@style/WorkoutEditText"
+            android:hint="例如：45"
+            android:inputType="number" />
+
+        <TextView
+            android:id="@+id/txtStrengthSection"
+            style="@style/WorkoutSectionTitle"
+            android:text="重量訓練資料（選填）" />
+
+        <LinearLayout
+            android:id="@+id/layoutStrengthInputs"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etSets"
+                style="@style/WorkoutEditText"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="組數"
+                android:inputType="number" />
+
+            <Space
+                android:layout_width="8dp"
+                android:layout_height="1dp" />
+
+            <EditText
+                android:id="@+id/etReps"
+                style="@style/WorkoutEditText"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="次數"
+                android:inputType="number" />
+
+            <Space
+                android:layout_width="8dp"
+                android:layout_height="1dp" />
+
+            <EditText
+                android:id="@+id/etWeight"
+                style="@style/WorkoutEditText"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="重量 kg"
+                android:inputType="numberDecimal" />
+
+        </LinearLayout>
+
+        <TextView
+            style="@style/WorkoutSectionTitle"
+            android:text="其他資料（選填）" />
+
+        <TextView
+            style="@style/WorkoutFieldLabel"
+            android:layout_marginTop="0dp"
+            android:text="距離（公里）" />
+
+        <EditText
+            android:id="@+id/etDistance"
+            style="@style/WorkoutEditText"
+            android:hint="跑步、步行或單車可填，估算會更準"
+            android:inputType="numberDecimal" />
+
+        <TextView
+            style="@style/WorkoutFieldLabel"
+            android:text="消耗熱量（系統會自動估算，也可修改）" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etCalories"
+                style="@style/WorkoutEditText"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="預估消耗 kcal"
+                android:inputType="numberDecimal" />
+
+            <Space
+                android:layout_width="8dp"
+                android:layout_height="1dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnEstimateCalories"
+                android:layout_width="wrap_content"
+                android:layout_height="52dp"
+                android:backgroundTint="#343947"
+                android:minWidth="100dp"
+                android:text="重新估算"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                app:cornerRadius="12dp" />
+
+        </LinearLayout>
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            app:cardBackgroundColor="#1A2224"
+            app:cardCornerRadius="12dp"
+            app:strokeColor="#315044"
+            app:strokeWidth="1dp">
+
+            <TextView
+                android:id="@+id/txtEstimateInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="2dp"
+                android:padding="12dp"
+                android:text="輸入運動名稱與時間後，系統會依目前體重自動估算。"
+                android:textColor="#B9E9CE"
+                android:textSize="13sp" />
+
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSave"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:layout_marginTop="22dp"
+            android:backgroundTint="#6C63FF"
+            android:text="儲存運動紀錄"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            app:cornerRadius="14dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCancel"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="16dp"
+            android:backgroundTint="#252934"
+            android:text="取消"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            app:cornerRadius="14dp" />
+
+    </LinearLayout>
+
+</ScrollView>

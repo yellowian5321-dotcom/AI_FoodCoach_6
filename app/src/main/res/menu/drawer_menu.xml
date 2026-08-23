@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item
+        android:id="@+id/menu_home"
+        android:title="首頁" />
+
+    <item
+        android:id="@+id/menu_camera"
+        android:title="拍照" />
+
+    <item
+        android:id="@+id/menu_workout"
+        android:title="運動紀錄" />
+
+    <item
+        android:id="@+id/menu_history"
+        android:title="飲食歷史紀錄" />
+
+    <item
+        android:id="@+id/menu_coach"
+        android:title="AI 健身教練" />
+
+    <item
+        android:id="@+id/menu_settings"
+        android:title="設定" />
+
+</menu>

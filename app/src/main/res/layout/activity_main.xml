@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<androidx.drawerlayout.widget.DrawerLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/drawerLayout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- 主內容 -->
+    <androidx.coordinatorlayout.widget.CoordinatorLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#D9C9FF"
+            app:subtitleTextColor="#111111"
+            app:titleTextColor="#111111" />
+
+        <FrameLayout
+            android:id="@+id/fragmentContainer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginTop="?attr/actionBarSize" />
+
+        <!-- AI 浮動貓咪助理 -->
+        <FrameLayout
+            android:id="@+id/aiAssistantOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginTop="?attr/actionBarSize"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:visibility="gone">
+
+            <!-- 點擊選單外部時，關閉快捷選單 -->
+            <View
+                android:id="@+id/aiMenuDismissArea"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone" />
+
+            <!-- 貓咪容器 -->
+            <FrameLayout
+                android:id="@+id/aiOrbContainer"
+                android:layout_width="59dp"
+                android:layout_height="59dp"
+                android:clickable="true"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:contentDescription="AI 貓咪助理"
+                android:elevation="12dp"
+                android:focusable="true">
+
+                <!-- 思考時的光暈 -->
+                <View
+                    android:id="@+id/aiGlow"
+                    android:layout_width="59dp"
+                    android:layout_height="59dp"
+                    android:layout_gravity="center"
+                    android:alpha="0"
+                    android:background="@drawable/bg_ai_assistant_glow"
+                    android:visibility="invisible" />
+
+                <!--
+                    注意：這裡必須是 CatSpriteAnimationView，
+                    不能改成普通 ImageView。
+                -->
+                <com.example.ai_foodcoach.assistant.CatSpriteAnimationView
+                    android:id="@+id/imgAiAssistant"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="AI 貓咪助理"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/cat_assistant_idle" />
+
+            </FrameLayout>
+
+            <!-- 貓咪快捷選單 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAiQuickMenu"
+                android:layout_width="176dp"
+                android:layout_height="wrap_content"
+                android:elevation="14dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="#F51A1C25"
+                app:cardCornerRadius="18dp"
+                app:strokeColor="#3AFFFFFF"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp">
+
+                    <TextView
+                        android:id="@+id/menuAiHome"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="首頁"
+                        android:textColor="#F4F4FF"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/menuAiCamera"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="拍照分析"
+                        android:textColor="#F4F4FF"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/menuAiWorkout"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="運動紀錄"
+                        android:textColor="#F4F4FF"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/menuAiHistory"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="飲食歷史紀錄"
+                        android:textColor="#F4F4FF"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/menuAiCoach"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="AI 健身教練"
+                        android:textColor="#AFC8FF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/menuAiSettings"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="設定"
+                        android:textColor="#F4F4FF"
+                        android:textSize="14sp" />
+
+                </LinearLayout>
+
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- AI 建議訊息卡片 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAiSuggestion"
+                android:layout_width="228dp"
+                android:layout_height="wrap_content"
+                android:clickable="true"
+                android:elevation="10dp"
+                android:focusable="true"
+                android:visibility="gone"
+                app:cardBackgroundColor="#F21A1C25"
+                app:cardCornerRadius="16dp"
+                app:strokeColor="#3AFFFFFF"
+                app:strokeWidth="1dp">
+
+                <TextView
+                    android:id="@+id/txtAiSuggestion"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:maxLines="5"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="11dp"
+                    android:text="今天的 AI 建議"
+                    android:textColor="#F4F4FF"
+                    android:textSize="13sp" />
+
+            </com.google.android.material.card.MaterialCardView>
+
+        </FrameLayout>
+
+    </androidx.coordinatorlayout.widget.CoordinatorLayout>
+
+    <!-- 左側導覽抽屜 -->
+    <com.google.android.material.navigation.NavigationView
+        android:id="@+id/navView"
+        android:layout_width="280dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="#15161C"
+        app:itemIconTint="#FFFFFF"
+        app:itemTextColor="#FFFFFF"
+        app:menu="@menu/drawer_menu" />
+
+</androidx.drawerlayout.widget.DrawerLayout>

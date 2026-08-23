@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F1016">
+
+    <!-- CameraX 相機預覽 -->
+    <androidx.camera.view.PreviewView
+        android:id="@+id/previewView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- 上方提示條 -->
+    <TextView
+        android:id="@+id/txtHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#66000000"
+        android:padding="14dp"
+        android:text="可直接拍攝餐點，或從相簿選擇餐點照片進行辨識"
+        android:textColor="#FFFFFF" />
+
+    <!-- 底部操作區 -->
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="132dp"
+        android:layout_gravity="bottom"
+        android:background="#E6000000"
+        android:paddingStart="26dp"
+        android:paddingTop="18dp"
+        android:paddingEnd="26dp"
+        android:paddingBottom="18dp">
+
+        <!-- 左側：從相簿匯入 -->
+        <ImageButton
+            android:id="@+id/btnImportPhoto"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
+            android:background="@drawable/bg_camera_side_button"
+            android:contentDescription="從相簿匯入"
+            android:padding="14dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_photo_gallery"
+            android:stateListAnimator="@animator/button_press_scale"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:tint="#A6A7AF" />
+
+        <!-- 中間：圓形拍照按鈕 -->
+        <ImageButton
+            android:id="@+id/btnCapture"
+            android:layout_width="74dp"
+            android:layout_height="74dp"
+            android:background="@drawable/bg_camera_capture"
+            android:contentDescription="拍照分析"
+            android:elevation="4dp"
+            android:stateListAnimator="@animator/shutter_press_scale"
+            android:translationX="-4dp"
+            android:translationY="-5dp"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <!-- 右側：返回上一頁 -->
+        <ImageButton
+            android:id="@+id/btnBack"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
+            android:background="@drawable/bg_camera_side_button"
+            android:contentDescription="返回上一頁"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_camera_back"
+            android:stateListAnimator="@animator/button_press_scale"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:tint="#FFFFFF" />
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+</FrameLayout>

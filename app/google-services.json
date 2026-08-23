@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "4379340886",
+    "project_id": "ai-foodcoach",
+    "storage_bucket": "ai-foodcoach.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:4379340886:android:50ce9ae99c9e8f749c4bf7",
+        "android_client_info": {
+          "package_name": "com.example.ai_foodcoach"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC7aUl-ddLkbxg2rUsAxzRakW01hnwA4yk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
