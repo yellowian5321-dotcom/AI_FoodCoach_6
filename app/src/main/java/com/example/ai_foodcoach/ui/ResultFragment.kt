@@ -840,13 +840,51 @@ ${formatWholeNumber(currentMealCalories)} 大卡
                             }
                         }
 
+                    val savedProteinG =
+                        parsedFoodItems.sumOf {
+                            it.protein ?: 0.0
+                        }
+
+                    val savedCarbsG =
+                        parsedFoodItems.sumOf {
+                            it.carbs ?: 0.0
+                        }
+
+                    val savedFatG =
+                        parsedFoodItems.sumOf {
+                            it.fat ?: 0.0
+                        }
+
+                    val savedFiberG =
+                        parsedFoodItems.sumOf {
+                            it.fiber ?: 0.0
+                        }
+
+                    val savedSodiumMg =
+                        parsedFoodItems.sumOf {
+                            it.sodium ?: 0.0
+                        }
+
+                    val savedPotassiumMg =
+                        parsedFoodItems.sumOf {
+                            it.potassium ?: 0.0
+                        }
+
                     prefs.appendHistory(
                         photoPath = photoPath,
                         kcal = savedKcal,
                         foodName = foodName,
                         advice = savedAdvice,
                         timestamp =
-                            System.currentTimeMillis()
+                            System.currentTimeMillis(),
+                        proteinG = savedProteinG,
+                        carbsG = savedCarbsG,
+                        fatG = savedFatG,
+                        fiberG = savedFiberG,
+                        sodiumMg = savedSodiumMg,
+                        potassiumMg = savedPotassiumMg,
+                        nutritionRecorded =
+                            parsedFoodItems.isNotEmpty()
                     )
 
                     showToast(

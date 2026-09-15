@@ -24,6 +24,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class HomeFragment : Fragment() {
@@ -74,6 +76,8 @@ class HomeFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+
+        binding.nutrientScrollView.isNestedScrollingEnabled = true
 
         prefs.saveFakeWeightHistoryIfEmpty()
 
@@ -313,6 +317,7 @@ class HomeFragment : Fragment() {
                     .coerceAtLeast(1_000L)
 
                 delay(waitMillis)
+                refreshHomeUi()
                 loadTodayWorkoutSummary()
             }
         }
@@ -328,11 +333,24 @@ class HomeFragment : Fragment() {
         val steps = prefs.getSteps()
         val currentWeight = prefs.getCurrentWeightCard()
         val weightHistory = prefs.getWeightHistory()
+        val todayNutrition =
+            prefs.getTodayNutritionTotals()
 
         binding.txtHello.text = "歡迎使用，$userName"
-        binding.txtKcal.text = "${currentKcal}\nkcal"
-        binding.txtLeft.text = "攝取：${currentKcal} kcal"
-        binding.txtRight.text = "目標：${kcalGoal} kcal"
+        binding.txtKcal.text =
+            String.format(
+                Locale.TAIWAN,
+                "%,d",
+                currentKcal
+            )
+        binding.txtCalorieGoal.text =
+            "目標 ${
+                String.format(
+                    Locale.TAIWAN,
+                    "%,d",
+                    kcalGoal
+                )
+            } kcal"
 
         val percent = if (kcalGoal <= 0) {
             0f
@@ -344,6 +362,63 @@ class HomeFragment : Fragment() {
 
         binding.circleProgress.progress = clampedPercent.roundToInt()
         binding.txtPercent.text = "${clampedPercent.roundToInt()}%"
+
+        binding.txtProteinValue.text =
+            "${formatNutritionGrams(todayNutrition.proteinG)} g"
+        binding.txtCarbsValue.text =
+            "${formatNutritionGrams(todayNutrition.carbsG)} g"
+        binding.txtFatValue.text =
+            "${formatNutritionGrams(todayNutrition.fatG)} g"
+        binding.txtFiberValue.text =
+            "${formatNutritionGrams(todayNutrition.fiberG)} g"
+        binding.txtSodiumValue.text =
+            "${formatNutritionMilligrams(todayNutrition.sodiumMg)} mg"
+        binding.txtPotassiumValue.text =
+            "${formatNutritionMilligrams(todayNutrition.potassiumMg)} mg"
+
+        val safeKcalGoal =
+            kcalGoal
+                .coerceAtLeast(1)
+                .toDouble()
+
+        val proteinReferenceG =
+            safeKcalGoal * 0.20 / 4.0
+        val carbsReferenceG =
+            safeKcalGoal * 0.50 / 4.0
+        val fatReferenceG =
+            safeKcalGoal * 0.30 / 9.0
+
+        binding.progressProtein.progress =
+            calculateNutrientProgress(
+                todayNutrition.proteinG,
+                proteinReferenceG
+            )
+        binding.progressCarbs.progress =
+            calculateNutrientProgress(
+                todayNutrition.carbsG,
+                carbsReferenceG
+            )
+        binding.progressFat.progress =
+            calculateNutrientProgress(
+                todayNutrition.fatG,
+                fatReferenceG
+            )
+        binding.progressFiber.progress =
+            calculateNutrientProgress(
+                todayNutrition.fiberG,
+                25.0
+            )
+        binding.progressSodium.progress =
+            calculateNutrientProgress(
+                todayNutrition.sodiumMg,
+                2000.0
+            )
+        binding.progressPotassium.progress =
+            calculateNutrientProgress(
+                todayNutrition.potassiumMg,
+                3500.0
+            )
+
         binding.txtTips.visibility = if (showTips) View.VISIBLE else View.GONE
 
         binding.txtStepsValue.text = "$steps 步"
@@ -355,6 +430,60 @@ class HomeFragment : Fragment() {
 
         binding.txtCurrentWeight.text = String.format("%.1f kg", currentWeight)
         binding.weightChartView.setData(weightHistory)
+    }
+
+    private fun formatNutritionGrams(
+        value: Double
+    ): String {
+        val roundedToOneDecimal =
+            (value.coerceAtLeast(0.0) * 10.0)
+                .roundToInt() /
+                    10.0
+
+        val nearestInteger =
+            roundedToOneDecimal.roundToInt()
+
+        return if (
+            abs(
+                roundedToOneDecimal -
+                        nearestInteger
+            ) < 0.001
+        ) {
+            nearestInteger.toString()
+        } else {
+            String.format(
+                Locale.TAIWAN,
+                "%.1f",
+                roundedToOneDecimal
+            )
+        }
+    }
+
+    private fun calculateNutrientProgress(
+        consumed: Double,
+        reference: Double
+    ): Int {
+        if (reference <= 0.0) {
+            return 0
+        }
+
+        return (
+                consumed.coerceAtLeast(0.0) /
+                        reference *
+                        100.0
+                )
+            .roundToInt()
+            .coerceIn(0, 100)
+    }
+
+    private fun formatNutritionMilligrams(
+        value: Double
+    ): String {
+        return String.format(
+            Locale.TAIWAN,
+            "%,d",
+            value.coerceAtLeast(0.0).roundToInt()
+        )
     }
 
     private fun formatMinutesToHourText(minutes: Int): String {

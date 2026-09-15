@@ -17,6 +17,15 @@ class UserPrefs(context: Context) {
 
     private val gson = Gson()
 
+    data class TodayNutritionTotals(
+        val proteinG: Double,
+        val carbsG: Double,
+        val fatG: Double,
+        val fiberG: Double,
+        val sodiumMg: Double,
+        val potassiumMg: Double
+    )
+
     companion object {
 
         private const val KEY_HISTORY = "history"
@@ -1035,7 +1044,14 @@ class UserPrefs(context: Context) {
         kcal: Int,
         advice: String,
         foodName: String,
-        timestamp: Long
+        timestamp: Long,
+        proteinG: Double = 0.0,
+        carbsG: Double = 0.0,
+        fatG: Double = 0.0,
+        fiberG: Double = 0.0,
+        sodiumMg: Double = 0.0,
+        potassiumMg: Double = 0.0,
+        nutritionRecorded: Boolean = false
     ) {
         val list =
             getHistory()
@@ -1053,7 +1069,21 @@ class UserPrefs(context: Context) {
                 foodName =
                     foodName,
                 timestamp =
-                    timestamp
+                    timestamp,
+                proteinG =
+                    proteinG,
+                carbsG =
+                    carbsG,
+                fatG =
+                    fatG,
+                fiberG =
+                    fiberG,
+                sodiumMg =
+                    sodiumMg,
+                potassiumMg =
+                    potassiumMg,
+                nutritionRecorded =
+                    nutritionRecorded
             )
         )
 
@@ -1138,6 +1168,182 @@ class UserPrefs(context: Context) {
             .sumOf {
                 it.kcal
             }
+    }
+
+    /**
+     * 只累計今天已經存入飲食歷史的營養素。
+     * 新紀錄直接使用 ResultFragment 儲存的數值；舊紀錄尚未有獨立欄位時，
+     * 會從原本已保存的「本餐推估總營養」文字讀取，避免更新 App 後歸零。
+     */
+    fun getTodayNutritionTotals(): TodayNutritionTotals {
+        val today =
+            Calendar.getInstance()
+
+        return getHistory()
+            .filter {
+                isSameDay(
+                    it.timestamp,
+                    today.timeInMillis
+                )
+            }
+            .fold(
+                TodayNutritionTotals(
+                    proteinG = 0.0,
+                    carbsG = 0.0,
+                    fatG = 0.0,
+                    fiberG = 0.0,
+                    sodiumMg = 0.0,
+                    potassiumMg = 0.0
+                )
+            ) { total, record ->
+                val parsedNutrition =
+                    parseNutritionFromSavedAdvice(
+                        record.advice
+                    )
+
+                val recordNutrition =
+                    if (record.nutritionRecorded) {
+                        TodayNutritionTotals(
+                            proteinG = record.proteinG,
+                            carbsG = record.carbsG,
+                            fatG = record.fatG,
+                            fiberG = record.fiberG,
+                            sodiumMg =
+                                record.sodiumMg
+                                    .takeIf { it > 0.0 }
+                                    ?: parsedNutrition.sodiumMg,
+                            potassiumMg =
+                                record.potassiumMg
+                                    .takeIf { it > 0.0 }
+                                    ?: parsedNutrition.potassiumMg
+                        )
+                    } else {
+                        parsedNutrition
+                    }
+
+                TodayNutritionTotals(
+                    proteinG =
+                        total.proteinG +
+                                recordNutrition.proteinG,
+                    carbsG =
+                        total.carbsG +
+                                recordNutrition.carbsG,
+                    fatG =
+                        total.fatG +
+                                recordNutrition.fatG,
+                    fiberG =
+                        total.fiberG +
+                                recordNutrition.fiberG,
+                    sodiumMg =
+                        total.sodiumMg +
+                                recordNutrition.sodiumMg,
+                    potassiumMg =
+                        total.potassiumMg +
+                                recordNutrition.potassiumMg
+                )
+            }
+    }
+
+    private fun parseNutritionFromSavedAdvice(
+        advice: String
+    ): TodayNutritionTotals {
+        val totalSection =
+            advice.substringAfter(
+                delimiter = "本餐推估總營養：",
+                missingDelimiterValue = ""
+            )
+                .substringBefore(
+                    "【AI 個人化飲食建議】"
+                )
+
+        if (totalSection.isBlank()) {
+            return TodayNutritionTotals(
+                proteinG = 0.0,
+                carbsG = 0.0,
+                fatG = 0.0,
+                fiberG = 0.0,
+                sodiumMg = 0.0,
+                potassiumMg = 0.0
+            )
+        }
+
+        return TodayNutritionTotals(
+            proteinG =
+                findSavedNutrient(
+                    totalSection,
+                    "蛋白質"
+                ),
+            carbsG =
+                findSavedNutrient(
+                    totalSection,
+                    "碳水化合物",
+                    "碳水"
+                ),
+            fatG =
+                findSavedNutrient(
+                    totalSection,
+                    "脂肪"
+                ),
+            fiberG =
+                findSavedNutrient(
+                    totalSection,
+                    "膳食纖維"
+                ),
+            sodiumMg =
+                findSavedNutrientByUnit(
+                    totalSection,
+                    "mg",
+                    "鈉"
+                ),
+            potassiumMg =
+                findSavedNutrientByUnit(
+                    totalSection,
+                    "mg",
+                    "鉀"
+                )
+        )
+    }
+
+    private fun findSavedNutrient(
+        text: String,
+        vararg labels: String
+    ): Double {
+        return findSavedNutrientByUnit(
+            text,
+            "g",
+            *labels
+        )
+    }
+
+    private fun findSavedNutrientByUnit(
+        text: String,
+        expectedUnit: String,
+        vararg labels: String
+    ): Double {
+        labels.forEach { label ->
+            val match =
+                Regex(
+                    pattern =
+                        "(?m)^${Regex.escape(label)}[：:]\\s*" +
+                                "([0-9]+(?:\\.[0-9]+)?)\\s*" +
+                                Regex.escape(expectedUnit) +
+                                "\\b",
+                    option = RegexOption.IGNORE_CASE
+                )
+                    .find(text)
+
+            val value =
+                match
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.toDoubleOrNull()
+
+            if (value != null) {
+                return value
+            }
+        }
+
+        return 0.0
     }
 
     fun getTotalKcalForDate(
