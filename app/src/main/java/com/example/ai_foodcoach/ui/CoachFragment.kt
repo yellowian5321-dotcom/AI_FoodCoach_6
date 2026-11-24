@@ -1,3 +1,4 @@
+
 package com.example.ai_foodcoach.ui
 
 import android.os.Bundle
@@ -6,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -13,15 +15,15 @@ import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.ai_foodcoach.R
 import com.example.ai_foodcoach.data.ChatMessage
 import com.example.ai_foodcoach.data.UserPrefs
 import com.example.ai_foodcoach.data.WorkoutRecord
 import com.example.ai_foodcoach.database.ChatDatabaseHelper
 import com.example.ai_foodcoach.database.WorkoutDatabaseHelper
 import com.example.ai_foodcoach.databinding.FragmentCoachBinding
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.GenerativeBackend
+import com.example.ai_foodcoach.health.ThreeHighsAiContextReader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -34,24 +36,20 @@ import java.util.Locale
 class CoachFragment : Fragment() {
 
     private var _binding: FragmentCoachBinding? = null
-
-    private val binding: FragmentCoachBinding
-        get() = _binding!!
+    private val binding get() = _binding!!
 
     private lateinit var prefs: UserPrefs
     private lateinit var workoutDatabase: WorkoutDatabaseHelper
     private lateinit var chatDatabase: ChatDatabaseHelper
     private lateinit var chatAdapter: ChatMessageAdapter
 
-    private var localUserId: Long = -1L
-    private var currentSessionId: Long = -1L
+    private var localUserId = -1L
+    private var currentSessionId = -1L
+    private var isLoading = false
 
-    private val model by lazy {
-        Firebase.ai(
-            backend = GenerativeBackend.googleAI()
-        ).generativeModel(
-            modelName = "gemini-3.5-flash-lite"
-        )
+    // 直接連接 Gemini API，不使用 Firebase AI Logic
+    private val directGemini by lazy {
+        GeminiDirectClient()
     }
 
     override fun onCreateView(
@@ -59,15 +57,14 @@ class CoachFragment : Fragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
+
         _binding = FragmentCoachBinding.inflate(
             inflater,
             container,
             false
         )
 
-        prefs = UserPrefs(
-            requireContext()
-        )
+        prefs = UserPrefs(requireContext())
 
         workoutDatabase = WorkoutDatabaseHelper(
             requireContext().applicationContext
@@ -86,14 +83,18 @@ class CoachFragment : Fragment() {
     ) {
         super.onViewCreated(view, savedInstanceState)
 
-        currentSessionId =
-            savedInstanceState?.getLong(KEY_CURRENT_SESSION_ID, -1L)
-                ?: -1L
+        currentSessionId = savedInstanceState?.getLong(
+            KEY_SESSION,
+            -1L
+        ) ?: -1L
 
         setupChatList()
-        setupKeyboardInsets()
-        setupChatResultListener()
+        setupKeyboard()
+        setupHistoryListener()
+
+        // 美化三個下拉選單
         setupSpinners()
+
         setupButtons()
         refreshScreen()
 
@@ -105,148 +106,174 @@ class CoachFragment : Fragment() {
     override fun onResume() {
         super.onResume()
 
-        if (
-            ::prefs.isInitialized &&
-            prefs.isCoachSetupCompleted()
-        ) {
+        if (::prefs.isInitialized && _binding != null) {
             refreshScreen()
         }
     }
 
+    // ========================================
+    // 初始化聊天列表
+    // ========================================
+
     private fun setupChatList() {
+
         chatAdapter = ChatMessageAdapter()
 
         binding.recyclerChat.apply {
-            layoutManager = LinearLayoutManager(requireContext()).apply {
+
+            layoutManager = LinearLayoutManager(
+                requireContext()
+            ).apply {
                 stackFromEnd = true
             }
+
             adapter = chatAdapter
         }
     }
 
-    private fun setupKeyboardInsets() {
+    // ========================================
+    // 鍵盤顯示處理
+    // ========================================
+
+    private fun setupKeyboard() {
+
         requireActivity().window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         )
 
         ViewCompat.setOnApplyWindowInsetsListener(
             binding.root
-        ) { view, windowInsets ->
-            val imeInsets = windowInsets.getInsets(
+        ) { view, insets ->
+
+            val keyboardVisible = insets.isVisible(
                 WindowInsetsCompat.Type.ime()
             )
 
-            val navigationInsets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.navigationBars()
-            )
+            val bottom = if (keyboardVisible) {
 
-            val keyboardVisible = windowInsets.isVisible(
-                WindowInsetsCompat.Type.ime()
-            )
+                insets.getInsets(
+                    WindowInsetsCompat.Type.ime()
+                ).bottom
 
-            view.updatePadding(
-                bottom =
-                    if (keyboardVisible) {
-                        imeInsets.bottom
-                    } else {
-                        navigationInsets.bottom
-                    }
-            )
+            } else {
 
-            if (
-                keyboardVisible &&
-                ::chatAdapter.isInitialized
-            ) {
+                insets.getInsets(
+                    WindowInsetsCompat.Type.navigationBars()
+                ).bottom
+            }
+
+            view.updatePadding(bottom = bottom)
+
+            if (keyboardVisible) {
+
                 binding.recyclerChat.post {
-                    val lastPosition =
-                        chatAdapter.itemCount - 1
 
-                    if (lastPosition >= 0) {
-                        binding.recyclerChat.scrollToPosition(
-                            lastPosition
-                        )
+                    val last = chatAdapter.itemCount - 1
+
+                    if (last >= 0) {
+                        binding.recyclerChat.scrollToPosition(last)
                     }
                 }
             }
 
-            windowInsets
+            insets
         }
 
-        ViewCompat.requestApplyInsets(
-            binding.root
-        )
+        ViewCompat.requestApplyInsets(binding.root)
     }
 
-    private fun setupChatResultListener() {
+    // ========================================
+    // 聊天歷史切換
+    // ========================================
+
+    private fun setupHistoryListener() {
+
         parentFragmentManager.setFragmentResultListener(
             ChatHistoryDialogFragment.RESULT_KEY,
             viewLifecycleOwner
-        ) { _, bundle ->
-            val selectedSessionId =
-                bundle.getLong(
-                    ChatHistoryDialogFragment.RESULT_SESSION_ID,
-                    -1L
-                )
+        ) { _, data ->
 
-            if (selectedSessionId > 0L) {
-                currentSessionId = selectedSessionId
+            val selected = data.getLong(
+                ChatHistoryDialogFragment.RESULT_SESSION_ID,
+                -1L
+            )
+
+            if (selected > 0L) {
+                currentSessionId = selected
                 loadCurrentConversation()
             }
         }
     }
 
+    // ========================================
+    // 深色 Spinner
+    // 白色文字與下拉選項
+    // ========================================
+
+    private fun setupDarkSpinner(
+        spinner: Spinner,
+        options: List<String>
+    ) {
+
+        val adapter = ArrayAdapter(
+            requireContext(),
+            R.layout.spinner_item_selected_dark,
+            options
+        )
+
+        adapter.setDropDownViewResource(
+            R.layout.spinner_item_dropdown_dark
+        )
+
+        spinner.adapter = adapter
+
+        spinner.setPopupBackgroundResource(
+            R.drawable.bg_spinner_popup_dark
+        )
+    }
+
+    // ========================================
+    // 初始化三個選單
+    // 使用原本 XML 正確 ID
+    // ========================================
+
     private fun setupSpinners() {
-        val genderList = listOf(
-            "男",
-            "女"
+
+        setupDarkSpinner(
+            binding.spGender,
+            listOf(
+                "男",
+                "女"
+            )
         )
 
-        val goalList = listOf(
-            "減脂",
-            "增肌",
-            "維持"
+        setupDarkSpinner(
+            binding.spGoal,
+            listOf(
+                "減脂",
+                "增肌",
+                "維持"
+            )
         )
 
-        val weekList = listOf(
-            "4 週（快速）",
-            "8 週（標準）",
-            "12 週（穩健）"
+        setupDarkSpinner(
+            binding.spWeeks,
+            listOf(
+                "4 週（快速）",
+                "8 週（標準）",
+                "12 週（穩健）"
+            )
         )
-
-        binding.spGender.adapter = ArrayAdapter(
-            requireContext(),
-            android.R.layout.simple_spinner_item,
-            genderList
-        ).apply {
-            setDropDownViewResource(
-                android.R.layout.simple_spinner_dropdown_item
-            )
-        }
-
-        binding.spGoal.adapter = ArrayAdapter(
-            requireContext(),
-            android.R.layout.simple_spinner_item,
-            goalList
-        ).apply {
-            setDropDownViewResource(
-                android.R.layout.simple_spinner_dropdown_item
-            )
-        }
-
-        binding.spWeeks.adapter = ArrayAdapter(
-            requireContext(),
-            android.R.layout.simple_spinner_item,
-            weekList
-        ).apply {
-            setDropDownViewResource(
-                android.R.layout.simple_spinner_dropdown_item
-            )
-        }
 
         binding.spWeeks.setSelection(1)
     }
 
+    // ========================================
+    // 按鈕功能
+    // ========================================
+
     private fun setupButtons() {
+
         binding.btnCreatePlan.setOnClickListener {
             createCoachProfileAndPlan()
         }
@@ -264,89 +291,98 @@ class CoachFragment : Fragment() {
         }
 
         binding.btnResetCoach.setOnClickListener {
+
+            if (isLoading) return@setOnClickListener
+
             prefs.resetCoachSetup()
             clearSetupFields()
             refreshScreen()
 
-            showToast(
-                "已清除 AI 教練設定"
-            )
+            showToast("已清除 AI 教練設定")
         }
     }
 
     private fun refreshScreen() {
-        val setupCompleted =
-            prefs.isCoachSetupCompleted()
+
+        if (_binding == null) return
+
+        val completed = prefs.isCoachSetupCompleted()
 
         binding.layoutSetup.visibility =
-            if (setupCompleted) {
-                View.GONE
-            } else {
-                View.VISIBLE
-            }
+            if (completed) View.GONE else View.VISIBLE
 
         binding.layoutCoach.visibility =
-            if (setupCompleted) {
-                View.VISIBLE
-            } else {
-                View.GONE
-            }
+            if (completed) View.VISIBLE else View.GONE
 
-        if (setupCompleted) {
+        if (completed) {
             showCoachInformation()
         }
     }
 
+    // ========================================
+    // 初始化聊天資料庫
+    // ========================================
+
     private fun initializeChat() {
+
         binding.btnNewChat.isEnabled = false
         binding.btnChatHistory.isEnabled = false
 
         viewLifecycleOwner.lifecycleScope.launch {
+
             try {
-                val chatState = withContext(Dispatchers.IO) {
+
+                val state = withContext(Dispatchers.IO) {
+
                     val userId =
                         chatDatabase.getOrCreateLocalUserId()
 
-                    val requestedSessionId =
+                    val sessionId = if (
+                        currentSessionId > 0L &&
+                        chatDatabase.sessionBelongsToUser(
+                            currentSessionId,
+                            userId
+                        )
+                    ) {
+
                         currentSessionId
 
-                    val sessionId =
-                        if (
-                            requestedSessionId > 0L &&
-                            chatDatabase.sessionBelongsToUser(
-                                requestedSessionId,
-                                userId
-                            )
-                        ) {
-                            requestedSessionId
-                        } else {
-                            chatDatabase.getLatestSessionId(userId)
-                                ?: chatDatabase.createSession(userId)
-                        }
+                    } else {
+
+                        chatDatabase.getLatestSessionId(userId)
+                            ?: chatDatabase.createSession(userId)
+                    }
 
                     migrateSavedPlanIfNeeded(
-                        sessionId = sessionId,
-                        userId = userId
+                        sessionId,
+                        userId
                     )
 
-                    ChatScreenState(
-                        userId = userId,
-                        sessionId = sessionId,
-                        title = chatDatabase.getSessionTitle(sessionId),
-                        messages = chatDatabase.getMessages(sessionId)
+                    ChatState(
+                        userId,
+                        sessionId,
+                        chatDatabase.getSessionTitle(sessionId),
+                        chatDatabase.getMessages(sessionId)
                     )
                 }
 
-                localUserId = chatState.userId
-                currentSessionId = chatState.sessionId
-                showConversation(chatState)
+                if (_binding == null) return@launch
+
+                localUserId = state.userId
+                currentSessionId = state.sessionId
+
+                showConversation(state)
 
                 binding.btnNewChat.isEnabled = true
                 binding.btnChatHistory.isEnabled = true
 
-            } catch (exception: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+
                 showToast(
-                    "無法讀取 AI 對話紀錄：${exception.message ?: "未知錯誤"}"
+                    "無法讀取聊天紀錄：${e.message}"
                 )
             }
         }
@@ -356,174 +392,191 @@ class CoachFragment : Fragment() {
         sessionId: Long,
         userId: Long
     ) {
-        if (chatDatabase.getUserMessageCount(userId) > 0) {
+
+        if (
+            chatDatabase.getUserMessageCount(userId) > 0
+        ) {
             return
         }
 
         val savedPlan = prefs.getFirstWeekPlan()
-        if (savedPlan.isBlank()) {
-            return
-        }
+
+        if (savedPlan.isBlank()) return
 
         chatDatabase.insertMessage(
-            sessionId = sessionId,
-            role = ChatMessage.ROLE_USER,
-            content = "請幫我建立第一週健身與飲食計畫。"
+            sessionId,
+            ChatMessage.ROLE_USER,
+            "請幫我建立第一週健身與飲食計畫。"
         )
 
         chatDatabase.insertMessage(
-            sessionId = sessionId,
-            role = ChatMessage.ROLE_ASSISTANT,
-            content = savedPlan
+            sessionId,
+            ChatMessage.ROLE_ASSISTANT,
+            savedPlan
         )
     }
 
+    // ========================================
+    // 建立新對話
+    // ========================================
+
     private fun createNewConversation() {
+
+        if (isLoading) return
+
         if (localUserId <= 0L) {
-            showToast("AI 對話紀錄尚未準備完成")
+            showToast("聊天紀錄尚未準備完成")
             return
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
+
             try {
-                val sessionId = withContext(Dispatchers.IO) {
+
+                currentSessionId = withContext(
+                    Dispatchers.IO
+                ) {
                     chatDatabase.createSession(localUserId)
                 }
 
-                currentSessionId = sessionId
                 loadCurrentConversation()
+
                 binding.etQuestion.requestFocus()
 
-            } catch (exception: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+
                 showToast(
-                    "無法建立新對話：${exception.message ?: "未知錯誤"}"
+                    "建立新對話失敗：${e.message}"
                 )
             }
         }
     }
 
+    // ========================================
+    // 開啟聊天歷史
+    // ========================================
+
     private fun openChatHistory() {
+
         if (localUserId <= 0L) {
-            showToast("AI 對話紀錄尚未準備完成")
+            showToast("聊天紀錄尚未準備完成")
             return
         }
 
-        ChatHistoryDialogFragment
-            .newInstance(
-                userId = localUserId,
-                currentSessionId = currentSessionId
-            )
-            .show(
-                parentFragmentManager,
-                ChatHistoryDialogFragment.TAG
-            )
+        ChatHistoryDialogFragment.newInstance(
+            userId = localUserId,
+            currentSessionId = currentSessionId
+        ).show(
+            parentFragmentManager,
+            ChatHistoryDialogFragment.TAG
+        )
     }
 
     private fun loadCurrentConversation() {
+
         val sessionId = currentSessionId
-        if (sessionId <= 0L) {
-            return
-        }
+
+        if (sessionId <= 0L || _binding == null) return
 
         viewLifecycleOwner.lifecycleScope.launch {
+
             try {
-                val chatState = withContext(Dispatchers.IO) {
-                    ChatScreenState(
-                        userId = localUserId,
-                        sessionId = sessionId,
-                        title = chatDatabase.getSessionTitle(sessionId),
-                        messages = chatDatabase.getMessages(sessionId)
+
+                val state = withContext(
+                    Dispatchers.IO
+                ) {
+
+                    ChatState(
+                        localUserId,
+                        sessionId,
+                        chatDatabase.getSessionTitle(sessionId),
+                        chatDatabase.getMessages(sessionId)
                     )
                 }
 
-                if (currentSessionId == sessionId) {
-                    showConversation(chatState)
+                if (
+                    _binding != null &&
+                    currentSessionId == sessionId
+                ) {
+                    showConversation(state)
                 }
 
-            } catch (exception: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+
                 showToast(
-                    "無法載入對話：${exception.message ?: "未知錯誤"}"
+                    "載入聊天失敗：${e.message}"
                 )
             }
         }
     }
 
     private fun showConversation(
-        chatState: ChatScreenState
+        state: ChatState
     ) {
-        binding.txtSessionTitle.text = chatState.title
-        chatAdapter.submitList(chatState.messages) {
-            val lastPosition = chatState.messages.lastIndex
-            if (lastPosition >= 0) {
-                binding.recyclerChat.scrollToPosition(lastPosition)
+
+        binding.txtSessionTitle.text = state.title
+
+        chatAdapter.submitList(state.messages) {
+
+            val last = state.messages.lastIndex
+
+            if (last >= 0) {
+                binding.recyclerChat.scrollToPosition(last)
             }
         }
 
         binding.txtEmptyChat.visibility =
-            if (chatState.messages.isEmpty()) {
+            if (state.messages.isEmpty()) {
                 View.VISIBLE
             } else {
                 View.GONE
             }
     }
 
+    // ========================================
+    // 建立健身檔案
+    // ========================================
+
     private fun createCoachProfileAndPlan() {
+
         val gender =
-            binding.spGender.selectedItem
-                ?.toString()
-                ?: "男"
+            binding.spGender.selectedItem?.toString() ?: "男"
 
         val age =
-            binding.etAge.text
-                .toString()
-                .trim()
-                .toIntOrNull()
+            binding.etAge.text.toString().toIntOrNull()
 
         val height =
-            binding.etHeight.text
-                .toString()
-                .trim()
-                .toIntOrNull()
+            binding.etHeight.text.toString().toIntOrNull()
 
         val weight =
-            binding.etWeight.text
-                .toString()
-                .trim()
-                .toFloatOrNull()
+            binding.etWeight.text.toString().toFloatOrNull()
 
         val bodyFat =
-            binding.etBodyFat.text
-                .toString()
-                .trim()
-                .toFloatOrNull()
+            binding.etBodyFat.text.toString().toFloatOrNull()
 
-        val fitnessGoal =
-            binding.spGoal.selectedItem
-                ?.toString()
-                ?: "減脂"
+        val goal =
+            binding.spGoal.selectedItem?.toString() ?: "減脂"
 
         val targetWeight =
-            binding.etTargetWeight.text
-                .toString()
-                .trim()
-                .toFloatOrNull()
+            binding.etTargetWeight.text.toString().toFloatOrNull()
 
         val targetBodyFat =
-            binding.etTargetBodyFat.text
-                .toString()
-                .trim()
-                .toFloatOrNull()
+            binding.etTargetBodyFat.text.toString().toFloatOrNull()
 
-        val totalWeeks =
-            when (
-                binding.spWeeks
-                    .selectedItemPosition
-            ) {
-                0 -> 4
-                1 -> 8
-                2 -> 12
-                else -> 8
-            }
+        val totalWeeks = when (
+            binding.spWeeks.selectedItemPosition
+        ) {
+            0 -> 4
+            1 -> 8
+            2 -> 12
+            else -> 8
+        }
 
         if (
             age == null ||
@@ -533,9 +586,7 @@ class CoachFragment : Fragment() {
             targetWeight == null ||
             targetBodyFat == null
         ) {
-            showToast(
-                "請完整填寫所有健康資料"
-            )
+            showToast("請完整填寫健康資料")
             return
         }
 
@@ -549,12 +600,17 @@ class CoachFragment : Fragment() {
             return
         }
 
-        if (weight <= 20f || weight > 300f) {
+        if (
+            !weight.isFinite() ||
+            weight <= 20f ||
+            weight > 300f
+        ) {
             showToast("請輸入正確的目前體重")
             return
         }
 
         if (
+            !targetWeight.isFinite() ||
             targetWeight <= 20f ||
             targetWeight > 300f
         ) {
@@ -562,12 +618,17 @@ class CoachFragment : Fragment() {
             return
         }
 
-        if (bodyFat < 1f || bodyFat > 70f) {
+        if (
+            !bodyFat.isFinite() ||
+            bodyFat < 1f ||
+            bodyFat > 70f
+        ) {
             showToast("請輸入正確的目前體脂")
             return
         }
 
         if (
+            !targetBodyFat.isFinite() ||
             targetBodyFat < 1f ||
             targetBodyFat > 70f
         ) {
@@ -576,22 +637,18 @@ class CoachFragment : Fragment() {
         }
 
         if (
-            fitnessGoal == "減脂" &&
+            goal == "減脂" &&
             targetWeight > weight
         ) {
-            showToast(
-                "減脂目標體重應低於目前體重"
-            )
+            showToast("減脂目標體重應低於目前體重")
             return
         }
 
         if (
-            fitnessGoal == "增肌" &&
+            goal == "增肌" &&
             targetWeight < weight
         ) {
-            showToast(
-                "增肌目標體重應高於目前體重"
-            )
+            showToast("增肌目標體重應高於目前體重")
             return
         }
 
@@ -601,7 +658,7 @@ class CoachFragment : Fragment() {
             height = height,
             weight = weight,
             bodyFat = bodyFat,
-            fitnessGoal = fitnessGoal,
+            fitnessGoal = goal,
             targetWeight = targetWeight,
             targetBodyFat = targetBodyFat,
             totalWeeks = totalWeeks
@@ -610,722 +667,635 @@ class CoachFragment : Fragment() {
         generateFirstWeekPlan()
     }
 
+    // ========================================
+    // 第一週健身計畫
+    // ========================================
+
     private fun generateFirstWeekPlan() {
-        setLoading(true)
 
-        binding.layoutSetup.visibility =
-            View.GONE
+        if (isLoading) return
 
-        binding.layoutCoach.visibility =
-            View.VISIBLE
+        binding.layoutSetup.visibility = View.GONE
+        binding.layoutCoach.visibility = View.VISIBLE
 
         showCoachInformation()
 
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val planRequest =
-                    "請幫我建立第一週詳細健身與飲食計畫。"
+        val task = """
+請建立第一週詳細健身與飲食計畫。
 
-                val chatRequest = withContext(Dispatchers.IO) {
-                    val userId =
-                        if (localUserId > 0L) {
-                            localUserId
-                        } else {
-                            chatDatabase.getOrCreateLocalUserId()
-                        }
+請包含：
+1. 第一週階段目標
+2. 每日建議熱量
+3. 蛋白質、碳水化合物、脂肪建議
+4. 七天運動安排
+5. 最近訓練部位與休息時間
+6. 每日飲食原則
+7. 睡眠及恢復
+8. 健康與運動安全提醒
 
-                    val sessionId =
-                        if (
-                            currentSessionId > 0L &&
-                            chatDatabase.sessionBelongsToUser(
-                                currentSessionId,
-                                userId
-                            )
-                        ) {
-                            currentSessionId
-                        } else {
-                            chatDatabase.createSession(userId)
-                        }
+如有三高疾病設定或測量紀錄，
+應根據實際資料調整建議。
+        """.trimIndent()
 
-                    val messageId = chatDatabase.insertMessage(
-                        sessionId = sessionId,
-                        role = ChatMessage.ROLE_USER,
-                        content = planRequest
-                    )
-
-                    ChatRequestState(
-                        userId = userId,
-                        sessionId = sessionId,
-                        previousMessages =
-                            chatDatabase.getMessagesBefore(
-                                sessionId = sessionId,
-                                beforeMessageId = messageId,
-                                limit = CHAT_CONTEXT_LIMIT
-                            )
-                    )
-                }
-
-                localUserId = chatRequest.userId
-                currentSessionId = chatRequest.sessionId
-                loadCurrentConversation()
-
-                val workoutContext =
-                    loadWorkoutContextForCoach()
-
-                val foodContext =
-                    loadFoodContextForCoach()
-
-                val prompt = buildCoachPrompt(
-                    userMessage =
-                        """
-請根據我的健康資料、飲食紀錄與實際運動紀錄，產生第 1 週詳細健身與飲食計畫。
-
-內容必須包含：
-1. 第一週階段目標。
-2. 每日建議熱量。
-3. 每日蛋白質、碳水化合物與脂肪建議。
-4. 七天運動安排。
-5. 必須考慮最近訓練過的部位與休息時間。
-6. 每日飲食原則。
-7. 睡眠與休息建議。
-8. 執行注意事項。
-                        """.trimIndent(),
-                    workoutContext = workoutContext,
-                    foodContext = foodContext,
-                    conversationContext =
-                        formatConversationContext(
-                            chatRequest.previousMessages
-                        )
-                )
-
-                val answer =
-                    generateContentWithRetry(
-                        prompt
-                    )
-
-                prefs.saveFirstWeekPlan(
-                    answer
-                )
-
-                withContext(Dispatchers.IO) {
-                    chatDatabase.insertMessage(
-                        sessionId = chatRequest.sessionId,
-                        role = ChatMessage.ROLE_ASSISTANT,
-                        content = answer
-                    )
-                }
-
-                loadCurrentConversation()
-
-            } catch (exception: Exception) {
-                showToast(
-                    "健康資料已儲存，但計畫產生失敗：" +
-                            (exception.message ?: "未知錯誤")
-                )
-
-            } finally {
-                setLoading(false)
-            }
-        }
+        sendToCoach(
+            question = "請幫我建立第一週健身與飲食計畫。",
+            task = task,
+            saveAsFirstWeekPlan = true
+        )
     }
 
+    // ========================================
+    // AI 教練提問
+    // ========================================
+
     private fun askCoach() {
-        val question =
-            binding.etQuestion.text
-                .toString()
-                .trim()
+
+        val question = binding.etQuestion.text
+            .toString()
+            .trim()
 
         if (question.isBlank()) {
-            showToast(
-                "請先輸入問題"
-            )
+            showToast("請先輸入問題")
             return
         }
+
+        val task = """
+【使用者這次的問題】
+$question
+
+請依照使用者實際的：
+- 健身目標
+- 今日飲食與歷史紀錄
+- 運動紀錄
+- Health Connect 資料
+- 高血壓、高血糖、糖尿病或高血脂設定
+- 血壓、血糖、血脂測量紀錄
+
+提供個人化回答。
+
+如詢問三高相關問題，
+應優先引用實際測量數值與日期。
+
+如詢問飲食，
+請結合熱量攝取及已知三高資料。
+
+如詢問運動，
+請考慮訓練部位、休息時間及已知健康風險。
+
+沒有紀錄時必須明確說明。
+        """.trimIndent()
+
+        sendToCoach(
+            question = question,
+            task = task,
+            saveAsFirstWeekPlan = false
+        )
+    }
+
+    // ========================================
+    // AI 請求共用流程
+    // ========================================
+
+    private fun sendToCoach(
+        question: String,
+        task: String,
+        saveAsFirstWeekPlan: Boolean
+    ) {
+
+        if (isLoading) return
 
         setLoading(true)
 
         viewLifecycleOwner.lifecycleScope.launch {
+
             try {
-                val chatRequest = withContext(Dispatchers.IO) {
-                    val userId =
-                        if (localUserId > 0L) {
-                            localUserId
-                        } else {
-                            chatDatabase.getOrCreateLocalUserId()
-                        }
 
-                    val sessionId =
-                        if (
-                            currentSessionId > 0L &&
-                            chatDatabase.sessionBelongsToUser(
-                                currentSessionId,
-                                userId
-                            )
-                        ) {
-                            currentSessionId
-                        } else {
-                            chatDatabase.createSession(userId)
-                        }
+                val request = withContext(
+                    Dispatchers.IO
+                ) {
 
-                    val messageId = chatDatabase.insertMessage(
-                        sessionId = sessionId,
-                        role = ChatMessage.ROLE_USER,
-                        content = question
-                    )
+                    val userId = if (localUserId > 0L) {
+                        localUserId
+                    } else {
+                        chatDatabase.getOrCreateLocalUserId()
+                    }
 
-                    ChatRequestState(
-                        userId = userId,
-                        sessionId = sessionId,
-                        previousMessages =
-                            chatDatabase.getMessagesBefore(
-                                sessionId = sessionId,
-                                beforeMessageId = messageId,
-                                limit = CHAT_CONTEXT_LIMIT
-                            )
+                    val sessionId = if (
+                        currentSessionId > 0L &&
+                        chatDatabase.sessionBelongsToUser(
+                            currentSessionId,
+                            userId
+                        )
+                    ) {
+                        currentSessionId
+                    } else {
+                        chatDatabase.createSession(userId)
+                    }
+
+                    val messageId =
+                        chatDatabase.insertMessage(
+                            sessionId,
+                            ChatMessage.ROLE_USER,
+                            question
+                        )
+
+                    RequestState(
+                        userId,
+                        sessionId,
+                        chatDatabase.getMessagesBefore(
+                            sessionId,
+                            messageId,
+                            CHAT_CONTEXT_LIMIT
+                        )
                     )
                 }
 
-                localUserId = chatRequest.userId
-                currentSessionId = chatRequest.sessionId
-                binding.etQuestion.text?.clear()
+                localUserId = request.userId
+                currentSessionId = request.sessionId
+
+                if (_binding == null) return@launch
+
+                if (!saveAsFirstWeekPlan) {
+                    binding.etQuestion.text?.clear()
+                }
+
                 loadCurrentConversation()
 
-                val workoutContext =
-                    loadWorkoutContextForCoach()
+                // 讀取原本飲食紀錄
+                val foodContext = loadFoodContext()
 
-                val foodContext =
-                    loadFoodContextForCoach()
+                // 讀取原本運動紀錄
+                val workoutContext = loadWorkoutContext()
+
+                // 讀取本機三高資料庫
+                val threeHighsContext =
+                    loadThreeHighsContext(
+                        request.userId
+                    )
 
                 val prompt = buildCoachPrompt(
-                    userMessage =
-                        """
-目前是第 ${prefs.getCurrentWeek()} 週。
-
-使用者輸入：
-$question
-
-請根據：
-- 今天與全部歷史飲食紀錄
-- 今日總攝取熱量
-- 使用者健身目標
-- Health Connect 今日資料
-- 本地運動紀錄最近 7 天、30 天及全部期間摘要
-- 每一筆實際記錄的運動名稱、日期、部位、組數、次數、重量、距離與已知熱量
-
-提供個人化回答。
-
-如果是飲食問題：
-1. 評估今天目前的飲食。
-2. 判斷剩餘熱量空間。
-3. 提供下一餐具體建議。
-
-如果是運動或健身問題：
-1. 先說明你從紀錄中看見使用者最近做過哪些運動。
-2. 考慮最近訓練部位、訓練量與休息時間。
-3. 使用容易理解的方式說明。
-4. 提供安全且可以執行的建議。
-                        """.trimIndent(),
-                    workoutContext = workoutContext,
+                    task = task,
                     foodContext = foodContext,
+                    workoutContext = workoutContext,
                     conversationContext =
                         formatConversationContext(
-                            chatRequest.previousMessages
-                        )
+                            request.previousMessages
+                        ),
+                    threeHighsContext = threeHighsContext
                 )
 
+                // Gemini API
                 val answer =
-                    generateContentWithRetry(
-                        prompt
-                    )
+                    generateContentWithRetry(prompt)
 
+                if (saveAsFirstWeekPlan) {
+                    prefs.saveFirstWeekPlan(answer)
+                }
+
+                // 儲存到 SQLite
                 withContext(Dispatchers.IO) {
                     chatDatabase.insertMessage(
-                        sessionId = chatRequest.sessionId,
-                        role = ChatMessage.ROLE_ASSISTANT,
-                        content = answer
+                        request.sessionId,
+                        ChatMessage.ROLE_ASSISTANT,
+                        answer
                     )
                 }
 
+                if (_binding == null) return@launch
+
                 loadCurrentConversation()
 
-                val xpAmount =
-                    if (
-                        question.contains("吃") ||
-                        question.contains("喝") ||
-                        question.contains("跑") ||
-                        question.contains("走") ||
-                        question.contains("運動") ||
-                        question.contains("訓練")
+                if (!saveAsFirstWeekPlan) {
+
+                    val xp = if (
+                        listOf(
+                            "吃",
+                            "喝",
+                            "跑",
+                            "走",
+                            "運動",
+                            "訓練"
+                        ).any { question.contains(it) }
                     ) {
                         15
                     } else {
                         10
                     }
 
-                prefs.addCoachXp(
-                    xpAmount
-                )
+                    prefs.addCoachXp(xp)
+                    showCoachInformation()
+                }
 
-                showCoachInformation()
+            } catch (e: CancellationException) {
+                throw e
 
-            } catch (exception: Exception) {
+            } catch (e: Exception) {
+
+                val prefix = if (saveAsFirstWeekPlan) {
+                    "健康檔案已儲存，但計畫產生失敗"
+                } else {
+                    "AI 教練連線失敗"
+                }
+
                 showToast(
-                    "AI 教練連線失敗：${exception.message ?: "未知錯誤"}"
+                    "$prefix：${e.message ?: "未知錯誤"}"
                 )
 
             } finally {
-                setLoading(false)
+
+                if (_binding != null) {
+                    setLoading(false)
+                }
             }
         }
     }
+
+    // ========================================
+    // 讀取三高資料庫
+    // ========================================
+
+    private suspend fun loadThreeHighsContext(
+        userId: Long
+    ): String = withContext(Dispatchers.IO) {
+
+        try {
+
+            val reader = ThreeHighsAiContextReader(
+                chatDatabase
+            )
+
+            reader.buildContext(userId)
+
+        } catch (e: CancellationException) {
+            throw e
+
+        } catch (e: Exception) {
+
+            """
+【三高健康資料】
+讀取失敗：${e.message ?: "未知錯誤"}
+
+目前無法確認疾病設定及測量紀錄。
+不能自行假設使用者沒有三高，
+也不能捏造健康數值。
+            """.trimIndent()
+        }
+    }
+
+    // ========================================
+    // Gemini REST API 呼叫
+    // ========================================
 
     private suspend fun generateContentWithRetry(
         prompt: String,
         maxAttempts: Int = 3
     ): String {
+
         var lastException: Exception? = null
 
         repeat(maxAttempts) { attempt ->
+
             try {
-                val response =
-                    model.generateContent(
-                        prompt
-                    )
 
-                val answer =
-                    response.text
+                val answer = directGemini.generate(prompt)
 
-                if (answer.isNullOrBlank()) {
+                if (answer.isBlank()) {
                     throw IllegalStateException(
-                        "AI 教練沒有回傳內容"
+                        "Gemini 沒有回傳內容"
                     )
                 }
 
                 return answer
 
-            } catch (exception: Exception) {
-                lastException =
-                    exception
+            } catch (e: CancellationException) {
+                throw e
 
-                val message =
-                    exception.message
-                        .orEmpty()
-                        .lowercase()
+            } catch (e: Exception) {
 
-                val retryable =
-                    message.contains("high demand") ||
-                            message.contains("temporarily") ||
-                            message.contains("unavailable") ||
-                            message.contains("resource exhausted") ||
-                            message.contains("too many requests") ||
-                            message.contains("429") ||
-                            message.contains("503")
+                lastException = e
+
+                val message = e.message
+                    .orEmpty()
+                    .lowercase()
+
+                val retryable = listOf(
+                    "429",
+                    "503",
+                    "temporarily",
+                    "unavailable",
+                    "resource exhausted"
+                ).any {
+                    message.contains(it)
+                }
 
                 if (
                     !retryable ||
                     attempt == maxAttempts - 1
                 ) {
-                    throw exception
+                    throw e
                 }
 
-                delay(
-                    (attempt + 1) * 2000L
-                )
+                delay((attempt + 1) * 2000L)
             }
         }
 
         throw lastException
             ?: IllegalStateException(
-                "Gemini 呼叫失敗"
+                "Gemini API 呼叫失敗"
             )
     }
 
-    /*
-     * 在背景執行緒讀取運動資料庫，
-     * 並轉換成可以交給 Gemini 的文字摘要。
-     */
-    private suspend fun loadWorkoutContextForCoach(): String =
+    // ========================================
+    // 讀取飲食紀錄
+    // ========================================
+
+    private suspend fun loadFoodContext(): String =
         withContext(Dispatchers.IO) {
+
             try {
-                val records =
-                    workoutDatabase.getAll()
+
+                val records = prefs.getHistory()
+                    .sortedByDescending { it.timestamp }
+
+                if (records.isEmpty()) {
+                    return@withContext "目前沒有飲食歷史紀錄。"
+                }
+
+                buildString {
+
+                    appendLine("【全部飲食歷史】")
+                    appendLine("共 ${records.size} 筆")
+
+                    appendLine(
+                        "總紀錄熱量：" +
+                                "${records.sumOf { it.kcal }} kcal"
+                    )
+
+                    records.forEach { record ->
+
+                        appendLine(
+                            "- ${formatDateTime(record.timestamp)}" +
+                                    "｜${record.foodName}" +
+                                    "｜${record.kcal} kcal"
+                        )
+
+                        if (record.advice.isNotBlank()) {
+
+                            appendLine(
+                                "當時建議：" +
+                                        record.advice.take(300)
+                            )
+                        }
+                    }
+                }
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+
+                "飲食紀錄讀取失敗，不能自行猜測資料。"
+            }
+        }
+
+    // ========================================
+    // 讀取運動紀錄
+    // ========================================
+
+    private suspend fun loadWorkoutContext(): String =
+        withContext(Dispatchers.IO) {
+
+            try {
 
                 buildWorkoutContext(
-                    records
+                    workoutDatabase.getAll()
                 )
 
-            } catch (exception: Exception) {
-                """
-本地運動紀錄讀取失敗。
-目前不能確認使用者最近做過哪些運動。
-禁止自行猜測或產生不存在的運動、組數、次數、重量、距離及熱量。
-                """.trimIndent()
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+
+                "運動紀錄讀取失敗，不能自行猜測資料。"
             }
         }
 
-    /*
-     * 讀取全部飲食歷史，不限紀錄日期。
-     */
-    private suspend fun loadFoodContextForCoach(): String =
-        withContext(Dispatchers.IO) {
-            try {
-                buildFoodContext(
-                    prefs.getHistory()
-                )
-            } catch (exception: Exception) {
-                "飲食歷史讀取失敗，禁止自行猜測不存在的飲食紀錄。"
-            }
-        }
-
-    private fun buildFoodContext(
-        records: List<com.example.ai_foodcoach.data.HistoryRecord>
-    ): String {
-        val sortedRecords =
-            records.sortedByDescending {
-                it.timestamp
-            }
-
-        if (sortedRecords.isEmpty()) {
-            return "目前 App 內沒有任何可供分析的飲食歷史紀錄。"
-        }
-
-        val totalKcal =
-            sortedRecords.sumOf {
-                it.kcal
-            }
-
-        val recordedDays =
-            sortedRecords
-                .map {
-                    DATE_KEY_FORMAT.format(
-                        Date(it.timestamp)
-                    )
-                }
-                .distinct()
-                .size
-
-        val earliestRecord =
-            sortedRecords.last()
-
-        val latestRecord =
-            sortedRecords.first()
-
-        return buildString {
-            appendLine("以下內容來自 AI FoodCoach 實際儲存的全部飲食紀錄。")
-            appendLine("紀錄範圍不限日期，禁止自行補上沒有出現的食物。")
-            appendLine()
-            appendLine("【全部飲食紀錄摘要】")
-            appendLine("- 總紀錄：${sortedRecords.size} 筆")
-            appendLine("- 有紀錄的日期：$recordedDays 天")
-            appendLine("- 已紀錄熱量合計：$totalKcal kcal")
-            appendLine("- 最早紀錄：${formatDateTime(earliestRecord.timestamp)}")
-            appendLine("- 最新紀錄：${formatDateTime(latestRecord.timestamp)}")
-            appendLine()
-            appendLine("【全部逐筆飲食紀錄】")
-
-            sortedRecords.forEach { record ->
-                val foodName =
-                    record.foodName.ifBlank {
-                        "未命名餐點"
-                    }
-
-                append("- ${formatDateTime(record.timestamp)}")
-                append("｜餐點：$foodName")
-                append("｜熱量：${record.kcal} kcal")
-
-                if (record.advice.isNotBlank()) {
-                    append(
-                        "｜當時建議：" +
-                                record.advice
-                                    .replace("\n", " ")
-                                    .take(MAX_FOOD_ADVICE_CHARS)
-                    )
-                }
-
-                appendLine()
-            }
-        }.trimEnd()
-    }
-
-    /*
-     * 產生最近 7 天、30 天與全部期間運動摘要。
-     */
     private fun buildWorkoutContext(
         allRecords: List<WorkoutRecord>
     ): String {
-        val now =
-            System.currentTimeMillis()
 
-        val sortedRecords =
-            allRecords
-                .filter {
-                    it.startTimeMillis <= now
-                }
-                .sortedByDescending {
-                    it.startTimeMillis
-                }
+        val now = System.currentTimeMillis()
 
-        if (sortedRecords.isEmpty()) {
-            return """
-目前本地運動資料庫沒有任何運動紀錄。
-這代表沒有可供分析的實際運動資料，不代表使用者完全沒有運動。
-禁止自行猜測運動名稱、部位、組數、次數、重量、距離或運動熱量。
-            """.trimIndent()
+        val records = allRecords
+            .filter { it.startTimeMillis <= now }
+            .sortedByDescending {
+                it.startTimeMillis
+            }
+
+        if (records.isEmpty()) {
+            return "目前沒有可分析的本地運動紀錄。"
         }
 
-        val sevenDayStart =
-            getPeriodStart(
-                days = 7
-            )
+        val last7 = records.filter {
+            it.startTimeMillis >= getPeriodStart(7)
+        }
 
-        val thirtyDayStart =
-            getPeriodStart(
-                days = 30
-            )
+        val last30 = records.filter {
+            it.startTimeMillis >= getPeriodStart(30)
+        }
 
-        val last7Days =
-            sortedRecords.filter {
-                it.startTimeMillis >= sevenDayStart
-            }
-
-        val last30Days =
-            sortedRecords.filter {
-                it.startTimeMillis >= thirtyDayStart
-            }
-
-        val latestRecord =
-            last30Days.firstOrNull()
-                ?: sortedRecords.first()
-
-        val daysSinceLatest =
-            calculateDaysSince(
-                latestRecord.startTimeMillis
-            )
-
-        val recentStreak =
-            calculateRecentTrainingStreak(
-                last30Days
-            )
+        val latest = records.first()
 
         return buildString {
-            appendLine("以下內容來自 AI FoodCoach 本地運動資料庫的實際紀錄。")
-            appendLine("沒有填寫的欄位會顯示為無資料，不得推估。")
-            appendLine()
 
             appendLine("【最近一次運動】")
+
             appendLine(
-                "日期：${formatDateTime(latestRecord.startTimeMillis)}"
+                "${formatDateTime(latest.startTimeMillis)}" +
+                        "｜${latest.name}"
             )
+
             appendLine(
-                "運動：${latestRecord.name}"
+                "距今 ${calculateDaysSince(latest.startTimeMillis)} 天"
             )
+
             appendLine(
-                "距今天：$daysSinceLatest 天"
+                "最近連續訓練天數：" +
+                        calculateTrainingStreak(last30)
             )
-            appendLine(
-                "最近一次連續訓練天數：$recentStreak 天"
-            )
+
             appendLine()
 
             appendLine(
                 buildPeriodSummary(
-                    title = "最近 7 天",
-                    records = last7Days
+                    "最近 7 天",
+                    last7
                 )
             )
+
             appendLine()
 
             appendLine(
                 buildPeriodSummary(
-                    title = "最近 30 天",
-                    records = last30Days
+                    "最近 30 天",
+                    last30
                 )
             )
+
             appendLine()
 
             appendLine(
                 buildPeriodSummary(
-                    title = "全部期間",
-                    records = sortedRecords
+                    "全部期間",
+                    records
                 )
             )
+
             appendLine()
 
-            appendLine("【全部逐筆運動紀錄】")
+            appendLine("【逐筆運動紀錄】")
 
-            sortedRecords.forEach { record ->
-                appendLine(
-                    buildRecordLine(
-                        record
-                    )
-                )
+            records.forEach {
+                appendLine(buildRecordLine(it))
             }
-        }.trimEnd()
+        }
     }
 
     private fun buildPeriodSummary(
         title: String,
         records: List<WorkoutRecord>
     ): String {
+
         if (records.isEmpty()) {
-            return """
-【$title】
-- 運動紀錄：0 筆
-- 沒有可供分析的運動名稱、部位、組數、次數、重量、距離或熱量資料。
-            """.trimIndent()
+            return "【$title】\n運動紀錄：0 筆"
         }
 
-        val activeDays =
-            records
-                .map {
-                    DATE_KEY_FORMAT.format(
-                        Date(it.startTimeMillis)
-                    )
-                }
-                .distinct()
-                .size
+        val days = records.map {
+            dateKey(it.startTimeMillis)
+        }.distinct().size
 
-        val totalMinutes =
-            records.sumOf {
-                it.durationMinutes
+        val calories = records.mapNotNull {
+            it.caloriesKcal
+        }
+
+        val sets = records.mapNotNull { it.sets }
+        val reps = records.mapNotNull { it.reps }
+
+        val weights = records.mapNotNull {
+            it.weightKg
+        }
+
+        val distances = records.mapNotNull {
+            it.distanceKm
+        }
+
+        val volumes = records.mapNotNull { record ->
+
+            val weight = record.weightKg
+            val count = record.sets
+            val repsCount = record.reps
+
+            if (
+                weight != null &&
+                count != null &&
+                repsCount != null
+            ) {
+                weight * count * repsCount
+            } else {
+                null
             }
+        }
 
-        val knownCalories =
-            records.mapNotNull {
-                it.caloriesKcal
+        fun distribution(
+            items: List<String>
+        ): String {
+
+            val counts = items
+                .filter { it.isNotBlank() }
+                .groupingBy { it }
+                .eachCount()
+
+            return if (counts.isEmpty()) {
+                "無資料"
+            } else {
+
+                counts.entries
+                    .sortedByDescending { it.value }
+                    .joinToString("、") {
+                        "${it.key} ${it.value} 次"
+                    }
             }
+        }
 
-        val knownSets =
-            records.mapNotNull {
-                it.sets
+        fun sumKnown(
+            values: List<Double>,
+            unit: String
+        ): String {
+
+            return if (values.isEmpty()) {
+                "無資料"
+            } else {
+                "${formatDecimal(values.sum())} $unit"
             }
-
-        val knownReps =
-            records.mapNotNull {
-                it.reps
-            }
-
-        val knownWeights =
-            records.mapNotNull {
-                it.weightKg
-            }
-
-        val knownDistances =
-            records.mapNotNull {
-                it.distanceKm
-            }
-
-        val trainingVolumes =
-            records.mapNotNull { record ->
-                val weight =
-                    record.weightKg
-
-                val sets =
-                    record.sets
-
-                val reps =
-                    record.reps
-
-                if (
-                    weight != null &&
-                    sets != null &&
-                    reps != null
-                ) {
-                    weight * sets * reps
-                } else {
-                    null
-                }
-            }
-
-        val nameDistribution =
-            formatDistribution(
-                records.map {
-                    it.name
-                }
-            )
-
-        val bodyPartDistribution =
-            formatDistribution(
-                records.map {
-                    it.bodyPart
-                }
-            )
-
-        val categoryDistribution =
-            formatDistribution(
-                records.map {
-                    it.category
-                }
-            )
-
-        val sourceDistribution =
-            formatDistribution(
-                records.map {
-                    it.source
-                }
-            )
+        }
 
         return buildString {
+
             appendLine("【$title】")
-            appendLine("- 運動紀錄：${records.size} 筆")
-            appendLine("- 有運動的日期：$activeDays 天")
-            appendLine("- 總運動時間：${formatMinutes(totalMinutes)}")
-            appendLine("- 運動名稱分布：$nameDistribution")
-            appendLine("- 運動類別分布：$categoryDistribution")
-            appendLine("- 訓練部位分布：$bodyPartDistribution")
-            appendLine("- 資料來源：$sourceDistribution")
+            appendLine("紀錄：${records.size} 筆")
+            appendLine("運動天數：$days 天")
 
             appendLine(
-                "- 已知運動熱量：" +
-                        formatKnownSum(
-                            values = knownCalories,
-                            totalRecords = records.size,
-                            unit = "kcal"
-                        )
+                "運動時間：" +
+                        "${records.sumOf { it.durationMinutes }} 分鐘"
             )
 
             appendLine(
-                "- 已知組數合計：" +
-                        formatKnownIntSum(
-                            values = knownSets,
-                            totalRecords = records.size,
-                            unit = "組"
-                        )
+                "運動名稱：" +
+                        distribution(records.map { it.name })
             )
 
             appendLine(
-                "- 已知次數合計：" +
-                        formatKnownIntSum(
-                            values = knownReps,
-                            totalRecords = records.size,
-                            unit = "次"
-                        )
+                "運動部位：" +
+                        distribution(records.map { it.bodyPart })
             )
 
             appendLine(
-                "- 重量紀錄：" +
-                        formatWeightRange(
-                            values = knownWeights,
-                            totalRecords = records.size
-                        )
+                "運動類別：" +
+                        distribution(records.map { it.category })
             )
 
             appendLine(
-                "- 已知距離合計：" +
-                        formatKnownSum(
-                            values = knownDistances,
-                            totalRecords = records.size,
-                            unit = "km"
-                        )
+                "資料來源：" +
+                        distribution(records.map { it.source })
             )
 
-            append(
-                "- 已知訓練量（重量×組數×次數）：" +
-                        formatKnownSum(
-                            values = trainingVolumes,
-                            totalRecords = records.size,
-                            unit = "kg"
-                        )
+            appendLine(
+                "已知熱量：" +
+                        sumKnown(calories, "kcal")
+            )
+
+            appendLine("已知組數：${sets.sum()}")
+            appendLine("已知次數：${reps.sum()}")
+
+            appendLine(
+                "重量範圍：" +
+                        if (weights.isEmpty()) {
+                            "無資料"
+                        } else {
+                            "${formatDecimal(weights.minOrNull()!!)}～" +
+                                    "${formatDecimal(weights.maxOrNull()!!)} kg"
+                        }
+            )
+
+            appendLine(
+                "已知距離：" +
+                        sumKnown(distances, "km")
+            )
+
+            appendLine(
+                "已知訓練量：" +
+                        sumKnown(volumes, "kg")
             )
         }
     }
@@ -1333,31 +1303,23 @@ $question
     private fun buildRecordLine(
         record: WorkoutRecord
     ): String {
-        val details =
-            mutableListOf<String>()
+
+        val details = mutableListOf<String>()
 
         details.add(
-            formatDateTime(
-                record.startTimeMillis
-            )
+            formatDateTime(record.startTimeMillis)
         )
 
         details.add(
-            record.name.ifBlank {
-                "未命名運動"
-            }
+            record.name.ifBlank { "未命名運動" }
         )
 
         if (record.category.isNotBlank()) {
-            details.add(
-                "類別：${record.category}"
-            )
+            details.add("類別：${record.category}")
         }
 
         if (record.bodyPart.isNotBlank()) {
-            details.add(
-                "部位：${record.bodyPart}"
-            )
+            details.add("部位：${record.bodyPart}")
         }
 
         details.add(
@@ -1365,211 +1327,204 @@ $question
         )
 
         record.sets?.let {
-            details.add(
-                "組數：$it 組"
-            )
+            details.add("組數：$it")
         }
 
         record.reps?.let {
-            details.add(
-                "次數：$it 次"
-            )
+            details.add("次數：$it")
         }
 
         record.weightKg?.let {
-            details.add(
-                "重量：${formatDecimal(it)} kg"
-            )
+            details.add("重量：${formatDecimal(it)} kg")
         }
 
         record.distanceKm?.let {
-            details.add(
-                "距離：${formatDecimal(it)} km"
-            )
+            details.add("距離：${formatDecimal(it)} km")
         }
 
         record.caloriesKcal?.let {
-            details.add(
-                "熱量：${formatDecimal(it)} kcal"
-            )
+            details.add("熱量：${formatDecimal(it)} kcal")
         }
 
         if (record.source.isNotBlank()) {
-            details.add(
-                "來源：${record.source}"
-            )
+            details.add("來源：${record.source}")
         }
 
-        return "- " + details.joinToString(
-            separator = "｜"
-        )
+        return "- " + details.joinToString("｜")
     }
 
-    private fun formatDistribution(
-        values: List<String>
-    ): String {
-        val distribution =
-            values
-                .map {
-                    it.trim()
-                }
-                .filter {
-                    it.isNotBlank()
-                }
-                .groupingBy {
-                    it
-                }
-                .eachCount()
-                .entries
-                .sortedWith(
-                    compareByDescending<Map.Entry<String, Int>> {
-                        it.value
-                    }.thenBy {
-                        it.key
-                    }
-                )
+    // ========================================
+    // AI 提示詞
+    // 整合體重、飲食、運動、三高
+    // ========================================
 
-        return if (distribution.isEmpty()) {
-            "無資料"
-        } else {
-            distribution.joinToString(
-                separator = "、"
-            ) {
-                "${it.key} ${it.value} 次"
+    private fun buildCoachPrompt(
+        task: String,
+        foodContext: String,
+        workoutContext: String,
+        conversationContext: String,
+        threeHighsContext: String
+    ): String = """
+你是 AI FoodCoach 的健身與營養教練。
+
+【使用者基本資料】
+性別：${prefs.getUserGender()}
+年齡：${prefs.getUserAge()} 歲
+身高：${prefs.getUserHeight()} 公分
+目前體重：${prefs.getCurrentWeightCard()} kg
+目前體脂：${prefs.getBodyFat()}%
+主要目標：${prefs.getFitnessGoal()}
+目標體重：${prefs.getTargetWeightValue()} kg
+目標體脂：${prefs.getTargetBodyFat()}%
+計畫週期：${prefs.getTotalWeeks()} 週
+目前週數：${prefs.getCurrentWeek()} 週
+本週目標體重：${prefs.getWeeklyTargetWeight()} kg
+BMR：${prefs.getBmr()} kcal
+TDEE：${prefs.getTdee()} kcal
+今日攝取：${prefs.getTodayTotalKcal()} kcal
+今日步數：${prefs.getSteps()} 步
+今日運動時間：${prefs.getExerciseMinutes()} 分鐘
+今日運動消耗：${prefs.getExerciseKcal()} kcal
+經驗值：${prefs.getCoachXp()} XP
+等級：LV.${prefs.getCoachLevel()}
+
+【今日飲食摘要】
+${prefs.getTodayFoodSummary()}
+
+【飲食歷史】
+$foodContext
+
+【運動歷史】
+$workoutContext
+
+【APP 本機三高健康紀錄】
+$threeHighsContext
+
+【這場對話的先前內容】
+$conversationContext
+
+【健康資料分析規則】
+1. 三高數據必須依據 APP 實際測量紀錄。
+2. 不得自行編造血壓、血糖或血脂數值。
+3. 引用健康數據時，盡可能包含時間與單位。
+4. 未設定疾病不代表已確認沒有疾病。
+5. 自行填寫的疾病不可直接視為醫師診斷。
+6. 血糖分析需考慮空腹、飯前或飯後情境。
+7. 血脂要分開說明 TC、TG、LDL、HDL。
+8. 沒有測量數據時，必須明確說明資料不足。
+9. 有高血壓設定時，注意鈉攝取及活動安全。
+10. 有糖尿病設定時，注意碳水份量及血糖相關活動風險。
+11. 有高血脂設定時，注意脂肪品質與膳食纖維。
+12. 不建議停藥、調整藥量或自行更換藥物。
+13. 不依單筆測量值進行疾病診斷。
+14. 遇到危險症狀，提醒停止活動並尋求醫療協助。
+
+【飲食與運動規則】
+1. 只能使用 APP 裡實際有紀錄的資料。
+2. 沒有飲食紀錄不代表使用者沒有吃東西。
+3. 沒有運動紀錄不代表使用者沒有運動。
+4. Health Connect 與本地同步紀錄可能重複，不可直接加總。
+5. 不得自行猜測缺少的熱量或運動數值。
+6. 需要估算時，必須明確標示為估算。
+7. 運動建議須考慮訓練部位和休息間隔。
+8. 不提供極端節食或危險運動方式。
+9. 對話內容僅用於上下文，不能將猜測當成健康事實。
+10. 健康資料若有更新，以實際最新紀錄為準。
+
+【回答方式】
+1. 使用繁體中文。
+2. 清楚、簡單、有條理。
+3. 給出具體可執行的建議。
+4. 如果問題與三高無關，不要強行討論三高。
+5. 不使用 HTML。
+
+【本次問題】
+$task
+    """.trimIndent()
+
+    private fun formatConversationContext(
+        messages: List<ChatMessage>
+    ): String {
+
+        if (messages.isEmpty()) {
+            return "尚無先前對話"
+        }
+
+        return messages.joinToString("\n\n") { message ->
+
+            val speaker = when (message.role) {
+                ChatMessage.ROLE_USER -> "使用者"
+                ChatMessage.ROLE_ASSISTANT -> "AI 教練"
+                else -> "系統"
             }
+
+            "$speaker：${message.content.take(2000)}"
         }
     }
 
-    private fun formatKnownSum(
-        values: List<Double>,
-        totalRecords: Int,
-        unit: String
-    ): String {
-        return if (values.isEmpty()) {
-            "無資料（0/$totalRecords 筆有填寫）"
-        } else {
-            "${formatDecimal(values.sum())} $unit" +
-                    "（${values.size}/$totalRecords 筆有填寫）"
-        }
-    }
+    // ========================================
+    // 日期工具
+    // ========================================
 
-    private fun formatKnownIntSum(
-        values: List<Int>,
-        totalRecords: Int,
-        unit: String
-    ): String {
-        return if (values.isEmpty()) {
-            "無資料（0/$totalRecords 筆有填寫）"
-        } else {
-            "${values.sum()} $unit" +
-                    "（${values.size}/$totalRecords 筆有填寫）"
-        }
-    }
+    private fun getPeriodStart(days: Int): Long =
+        Calendar.getInstance().apply {
 
-    private fun formatWeightRange(
-        values: List<Double>,
-        totalRecords: Int
-    ): String {
-        return if (values.isEmpty()) {
-            "無資料（0/$totalRecords 筆有填寫）"
-        } else {
-            val minimum =
-                values.minOrNull()
-                    ?: 0.0
-
-            val maximum =
-                values.maxOrNull()
-                    ?: 0.0
-
-            val range =
-                if (minimum == maximum) {
-                    "${formatDecimal(minimum)} kg"
-                } else {
-                    "${formatDecimal(minimum)}～${formatDecimal(maximum)} kg"
-                }
-
-            "$range（${values.size}/$totalRecords 筆有填寫）"
-        }
-    }
-
-    private fun formatMinutes(
-        totalMinutes: Int
-    ): String {
-        return if (totalMinutes >= 60) {
-            val hours =
-                totalMinutes / 60
-
-            val minutes =
-                totalMinutes % 60
-
-            "${hours}小時 ${minutes}分"
-        } else {
-            "$totalMinutes 分鐘"
-        }
-    }
-
-    private fun getPeriodStart(
-        days: Int
-    ): Long {
-        return Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
+
             add(
                 Calendar.DAY_OF_MONTH,
                 -(days - 1)
             )
+
         }.timeInMillis
-    }
 
-    private fun calculateDaysSince(
-        timeMillis: Long
-    ): Int {
-        val todayStart =
-            startOfDay(
-                System.currentTimeMillis()
-            )
+    private fun dateKey(time: Long): String =
+        SimpleDateFormat(
+            "yyyyMMdd",
+            Locale.TAIWAN
+        ).format(Date(time))
 
-        val recordDayStart =
-            startOfDay(
-                timeMillis
-            )
+    private fun startOfDay(time: Long): Long =
+        Calendar.getInstance().apply {
 
-        return (
-                (todayStart - recordDayStart) /
-                        DAY_MILLIS
-                )
-            .coerceAtLeast(0L)
-            .toInt()
-    }
+            timeInMillis = time
 
-    private fun calculateRecentTrainingStreak(
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+
+        }.timeInMillis
+
+    private fun calculateDaysSince(time: Long): Int =
+        (
+                (
+                        startOfDay(System.currentTimeMillis()) -
+                                startOfDay(time)
+                        ) / DAY_MILLIS
+                ).coerceAtLeast(0L).toInt()
+
+    private fun calculateTrainingStreak(
         records: List<WorkoutRecord>
     ): Int {
-        val trainingDays =
-            records
-                .map {
-                    startOfDay(
-                        it.startTimeMillis
-                    )
-                }
-                .distinct()
-                .sortedDescending()
 
-        if (trainingDays.isEmpty()) {
-            return 0
-        }
+        val days = records.map {
+            startOfDay(it.startTimeMillis)
+        }.distinct().sortedDescending()
+
+        if (days.isEmpty()) return 0
 
         var streak = 1
 
-        for (index in 1 until trainingDays.size) {
-            val difference =
-                trainingDays[index - 1] -
-                        trainingDays[index]
+        for (i in 1 until days.size) {
 
-            if (difference == DAY_MILLIS) {
-                streak += 1
+            if (
+                days[i - 1] - days[i] == DAY_MILLIS
+            ) {
+                streak++
             } else {
                 break
             }
@@ -1578,32 +1533,14 @@ $question
         return streak
     }
 
-    private fun startOfDay(
-        timeMillis: Long
-    ): Long {
-        return Calendar.getInstance().apply {
-            this.timeInMillis =
-                timeMillis
+    private fun formatDateTime(time: Long): String =
+        SimpleDateFormat(
+            "yyyy/MM/dd HH:mm",
+            Locale.TAIWAN
+        ).format(Date(time))
 
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-    }
-
-    private fun formatDateTime(
-        timeMillis: Long
-    ): String {
-        return DATE_TIME_FORMAT.format(
-            Date(timeMillis)
-        )
-    }
-
-    private fun formatDecimal(
-        value: Double
-    ): String {
-        return if (value % 1.0 == 0.0) {
+    private fun formatDecimal(value: Double): String =
+        if (value % 1.0 == 0.0) {
             value.toInt().toString()
         } else {
             String.format(
@@ -1612,154 +1549,46 @@ $question
                 value
             )
         }
-    }
 
-    private fun buildCoachPrompt(
-        userMessage: String,
-        workoutContext: String,
-        foodContext: String,
-        conversationContext: String = "尚無先前對話"
-    ): String =
-        """
-你是一個整合數據分析能力的專業健身與營養教練。
-
-【客戶資料】
-- 性別：${prefs.getUserGender()}
-- 年齡：${prefs.getUserAge()} 歲
-- 身高：${prefs.getUserHeight()} 公分
-- 目前體重：${prefs.getCurrentWeightCard()} 公斤
-- 目前體脂：${prefs.getBodyFat()}%
-- 主要方向：${prefs.getFitnessGoal()}
-- 最終目標體重：${prefs.getTargetWeightValue()} 公斤
-- 最終目標體脂：${prefs.getTargetBodyFat()}%
-- 計畫總時程：${prefs.getTotalWeeks()} 週
-- 目前週數：第 ${prefs.getCurrentWeek()} 週
-- 本週目標體重：${formatWeight(prefs.getWeeklyTargetWeight())} 公斤
-- 基礎代謝率：${prefs.getBmr()} 大卡
-- 每日總消耗熱量參考：${prefs.getTdee()} 大卡
-- 今日已攝取熱量：${prefs.getTodayTotalKcal()} 大卡
-- 今日步數：${prefs.getSteps()} 步
-- Health Connect 今日運動時間：${prefs.getExerciseMinutes()} 分鐘
-- Health Connect 今日運動消耗：${prefs.getExerciseKcal()} 大卡
-- 經驗值：${prefs.getCoachXp()} XP
-- 等級：LV.${prefs.getCoachLevel()}
-
-【今天的飲食摘要】
-${prefs.getTodayFoodSummary()}
-
-【全部飲食歷史】
-$foodContext
-
-【本地運動紀錄】
-$workoutContext
-
-【目前這場對話的先前內容】
-$conversationContext
-
-【對話紀錄使用規則】
-1. 對話紀錄只用來延續上下文，不可把使用者先前的猜測當成已確認的健康事實。
-2. 如果較新的飲食、運動或健康資料與舊對話衝突，以較新的實際資料為準。
-3. 不要重複詢問對話紀錄中已經明確回答過的資料。
-
-【運動資料使用規則】
-1. 本地紀錄中的運動名稱、類別、部位、分鐘、組數、次數、重量、距離、熱量及來源，只有明確列出的內容才是已知資料。
-2. 欄位沒有出現或標示「無資料」時，禁止自行補值、推估或捏造。
-3. 手動紀錄與 Health Connect 紀錄都可能存在；回答時可說明資料來源。
-4. Health Connect 今日摘要可能與已同步到本地資料庫的 Health Connect 運動紀錄重複，禁止將兩者直接相加。
-5. 如果本地資料庫沒有紀錄，只能說目前沒有可供分析的紀錄，不能說使用者一定沒有運動。
-6. 根據訓練部位、運動日期與休息間隔提出建議，但不得假設沒有記錄的肌群已經訓練過。
-7. 運動熱量只有在紀錄有 caloriesKcal 時才算已知；缺失熱量不能當成 0 kcal，也不能自行估算後說成實際值。
-8. 如需提供估算，必須明確標示為「估算」，並說明估算依據。
-
-【飲食資料使用規則】
-1. 可以使用全部日期的飲食紀錄，不限於今天、最近 7 天或最近 30 天。
-2. 使用者詢問特定日期或期間時，必須以每筆紀錄上的日期篩選後回答。
-3. 只能使用實際列出的餐點名稱、熱量與建議，不得猜測沒有紀錄的份量或營養素。
-4. App 沒有某日紀錄時，只能說當日沒有可供分析的紀錄，不能說使用者當日沒有吃東西。
-
-【回答規則】
-1. 一律使用繁體中文。
-2. 使用清楚的條列式排版。
-3. 禁止使用 HTML。
-4. 提供具體、容易執行的建議。
-5. 不提供極端節食或危險運動方式。
-6. 不進行疾病診斷。
-7. 資料不足時，必須直接說明缺少哪些資料。
-8. 若涉及胸痛、呼吸困難、昏厥或嚴重疼痛，提醒停止運動並就醫。
-
-【本次任務】
-$userMessage
-        """.trimIndent()
-
-    private fun formatConversationContext(
-        messages: List<ChatMessage>
-    ): String {
-        if (messages.isEmpty()) {
-            return "尚無先前對話"
-        }
-
-        return messages.joinToString(
-            separator = "\n\n"
-        ) { message ->
-            val speaker =
-                if (message.role == ChatMessage.ROLE_USER) {
-                    "使用者"
-                } else {
-                    "AI 教練"
-                }
-
-            "$speaker：${message.content.take(MAX_CONTEXT_MESSAGE_CHARS)}"
-        }
-    }
+    // ========================================
+    // 更新 AI 教練狀態
+    // ========================================
 
     private fun showCoachInformation() {
-        binding.txtCoachStatus.text =
-            """
+
+        if (_binding == null) return
+
+        binding.txtCoachStatus.text = """
 第 ${prefs.getCurrentWeek()}／${prefs.getTotalWeeks()} 週 · ${prefs.getFitnessGoal()} · LV.${prefs.getCoachLevel()}
-本週目標 ${formatWeight(prefs.getWeeklyTargetWeight())} kg · 每日參考 ${prefs.getTdee()} kcal
+本週目標 ${String.format(Locale.TAIWAN, "%.2f", prefs.getWeeklyTargetWeight())} kg · 每日參考 ${prefs.getTdee()} kcal
 今日已攝取 ${prefs.getTodayTotalKcal()} kcal · ${prefs.getCoachXp()} XP
-            """.trimIndent()
+        """.trimIndent()
     }
 
-    private fun formatWeight(
-        weight: Float
-    ): String =
-        String.format(
-            Locale.TAIWAN,
-            "%.2f",
-            weight
-        )
-
     private fun clearSetupFields() {
+
         binding.etAge.text?.clear()
         binding.etHeight.text?.clear()
         binding.etWeight.text?.clear()
         binding.etBodyFat.text?.clear()
         binding.etTargetWeight.text?.clear()
         binding.etTargetBodyFat.text?.clear()
+        binding.etQuestion.text?.clear()
 
         binding.spGender.setSelection(0)
         binding.spGoal.setSelection(0)
         binding.spWeeks.setSelection(1)
-
-        binding.etQuestion.text?.clear()
     }
 
-    private fun setLoading(
-        loading: Boolean
-    ) {
+    private fun setLoading(loading: Boolean) {
+
+        isLoading = loading
+
         binding.progressLoading.visibility =
-            if (loading) {
-                View.VISIBLE
-            } else {
-                View.GONE
-            }
+            if (loading) View.VISIBLE else View.GONE
 
-        binding.btnCreatePlan.isEnabled =
-            !loading
-
-        binding.btnAskCoach.isEnabled =
-            !loading
+        binding.btnCreatePlan.isEnabled = !loading
+        binding.btnAskCoach.isEnabled = !loading
 
         binding.btnNewChat.isEnabled =
             !loading && localUserId > 0L
@@ -1767,88 +1596,70 @@ $userMessage
         binding.btnChatHistory.isEnabled =
             !loading && localUserId > 0L
 
-        binding.btnResetCoach.isEnabled =
-            !loading
-
-        binding.etQuestion.isEnabled =
-            !loading
+        binding.btnResetCoach.isEnabled = !loading
+        binding.etQuestion.isEnabled = !loading
     }
 
-    private fun showToast(
-        message: String
-    ) {
-        if (!isAdded) {
-            return
-        }
+    private fun showToast(message: String) {
+
+        if (!isAdded) return
 
         Toast.makeText(
             requireContext(),
             message,
-            Toast.LENGTH_SHORT
+            Toast.LENGTH_LONG
         ).show()
-    }
-
-    override fun onDestroyView() {
-        super.onDestroyView()
-        _binding = null
-    }
-
-    override fun onDestroy() {
-        if (::chatDatabase.isInitialized) {
-            chatDatabase.close()
-        }
-        super.onDestroy()
     }
 
     override fun onSaveInstanceState(
         outState: Bundle
     ) {
+
         outState.putLong(
-            KEY_CURRENT_SESSION_ID,
+            KEY_SESSION,
             currentSessionId
         )
+
         super.onSaveInstanceState(outState)
     }
 
-    private data class ChatScreenState(
+    override fun onDestroyView() {
+
+        _binding = null
+
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+
+        if (::chatDatabase.isInitialized) {
+            chatDatabase.close()
+        }
+
+        super.onDestroy()
+    }
+
+    private data class ChatState(
         val userId: Long,
         val sessionId: Long,
         val title: String,
         val messages: List<ChatMessage>
     )
 
-    private data class ChatRequestState(
+    private data class RequestState(
         val userId: Long,
         val sessionId: Long,
         val previousMessages: List<ChatMessage>
     )
 
     companion object {
+
         private const val DAY_MILLIS =
             24L * 60L * 60L * 1000L
 
-        private const val MAX_FOOD_ADVICE_CHARS =
-            300
+        private const val CHAT_CONTEXT_LIMIT = 20
 
-        private const val CHAT_CONTEXT_LIMIT =
-            20
-
-        private const val MAX_CONTEXT_MESSAGE_CHARS =
-            2000
-
-        private const val KEY_CURRENT_SESSION_ID =
+        private const val KEY_SESSION =
             "current_ai_chat_session_id"
-
-        private val DATE_KEY_FORMAT =
-            SimpleDateFormat(
-                "yyyyMMdd",
-                Locale.TAIWAN
-            )
-
-        private val DATE_TIME_FORMAT =
-            SimpleDateFormat(
-                "yyyy/MM/dd HH:mm",
-                Locale.TAIWAN
-            )
     }
 }

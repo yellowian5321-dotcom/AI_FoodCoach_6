@@ -1,3 +1,4 @@
+
 package com.example.ai_foodcoach.ui
 
 import android.Manifest
@@ -18,17 +19,19 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.example.ai_foodcoach.BuildConfig
 import com.example.ai_foodcoach.R
 import com.example.ai_foodcoach.data.FoodDatabaseHelper
+import com.example.ai_foodcoach.data.FoodNutrition
 import com.example.ai_foodcoach.databinding.FragmentCameraBinding
 import com.example.ai_foodcoach.network.ImageBase64Utils
 import com.example.ai_foodcoach.network.RoboflowClient
 import com.example.ai_foodcoach.network.RoboflowImageInput
 import com.example.ai_foodcoach.network.RoboflowInputs
 import com.example.ai_foodcoach.network.RoboflowRequest
-import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,7 +58,13 @@ class CameraFragment : Fragment() {
         )
     }
 
-    private val gson = Gson()
+    // 從 local.properties 經 BuildConfig 取得金鑰
+    private val roboflowApiKey: String
+        get() = BuildConfig.ROBOFLOW_API_KEY.trim()
+
+    // ========================================
+    // 權限與相簿
+    // ========================================
 
     private val requestCameraPermission =
         registerForActivityResult(
@@ -65,19 +74,17 @@ class CameraFragment : Fragment() {
             if (granted) {
                 startCamera()
             } else {
-                showToast(
-                    "未允許相機權限，無法使用相機"
-                )
+                showToast("未允許相機權限")
             }
         }
 
     private val selectPhotoLauncher =
         registerForActivityResult(
             ActivityResultContracts.GetContent()
-        ) { photoUri ->
+        ) { uri ->
 
-            if (photoUri != null) {
-                importPhotoFromGallery(photoUri)
+            if (uri != null) {
+                importPhotoFromGallery(uri)
             }
         }
 
@@ -100,10 +107,7 @@ class CameraFragment : Fragment() {
         view: View,
         savedInstanceState: Bundle?
     ) {
-        super.onViewCreated(
-            view,
-            savedInstanceState
-        )
+        super.onViewCreated(view, savedInstanceState)
 
         binding.btnBack.setOnClickListener {
             parentFragmentManager.popBackStack()
@@ -114,23 +118,24 @@ class CameraFragment : Fragment() {
         }
 
         binding.btnImportPhoto.setOnClickListener {
-            selectPhotoLauncher.launch(
-                "image/*"
-            )
+            selectPhotoLauncher.launch("image/*")
         }
 
         checkCameraPermission()
     }
 
+    // ========================================
+    // 檢查相機權限
+    // ========================================
+
     private fun checkCameraPermission() {
 
-        val permissionGranted =
-            ContextCompat.checkSelfPermission(
-                requireContext(),
-                Manifest.permission.CAMERA
-            ) == PackageManager.PERMISSION_GRANTED
+        val granted = ContextCompat.checkSelfPermission(
+            requireContext(),
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
 
-        if (permissionGranted) {
+        if (granted) {
             startCamera()
         } else {
             requestCameraPermission.launch(
@@ -138,6 +143,10 @@ class CameraFragment : Fragment() {
             )
         }
     }
+
+    // ========================================
+    // CameraX 相機預覽
+    // ========================================
 
     private fun startCamera() {
 
@@ -149,170 +158,132 @@ class CameraFragment : Fragment() {
         cameraProviderFuture.addListener({
 
             try {
-                val cameraProvider =
+
+                val provider =
                     cameraProviderFuture.get()
 
-                val preview =
-                    Preview.Builder()
-                        .build()
-                        .also { cameraPreview ->
+                val preview = Preview.Builder()
+                    .build()
+                    .also {
+                        val currentBinding =
+                            _binding ?: return@addListener
 
-                            val currentBinding =
-                                _binding
-                                    ?: return@addListener
-
-                            cameraPreview.setSurfaceProvider(
-                                currentBinding
-                                    .previewView
-                                    .surfaceProvider
-                            )
-                        }
-
-                imageCapture =
-                    ImageCapture.Builder()
-                        .setCaptureMode(
-                            ImageCapture
-                                .CAPTURE_MODE_MAXIMIZE_QUALITY
+                        it.setSurfaceProvider(
+                            currentBinding.previewView.surfaceProvider
                         )
-                        .build()
+                    }
 
-                cameraProvider.unbindAll()
-
-                val camera =
-                    cameraProvider.bindToLifecycle(
-                        viewLifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        imageCapture
+                imageCapture = ImageCapture.Builder()
+                    .setCaptureMode(
+                        ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
                     )
+                    .build()
+
+                provider.unbindAll()
+
+                val camera = provider.bindToLifecycle(
+                    viewLifecycleOwner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    imageCapture
+                )
 
                 val exposureState =
                     camera.cameraInfo.exposureState
 
                 if (
-                    exposureState
-                        .isExposureCompensationSupported
+                    exposureState.isExposureCompensationSupported
                 ) {
-                    val exposureRange =
-                        exposureState
-                            .exposureCompensationRange
 
-                    val targetExposure =
-                        DEFAULT_EXPOSURE_COMPENSATION
-                            .coerceIn(
-                                exposureRange.lower,
-                                exposureRange.upper
-                            )
+                    val range =
+                        exposureState.exposureCompensationRange
 
-                    camera.cameraControl
-                        .setExposureCompensationIndex(
-                            targetExposure
+                    val exposure =
+                        DEFAULT_EXPOSURE_COMPENSATION.coerceIn(
+                            range.lower,
+                            range.upper
                         )
 
-                    Log.d(
-                        LOG_TAG,
-                        "相機曝光補償：$targetExposure，" +
-                                "支援範圍：" +
-                                "${exposureRange.lower}～" +
-                                "${exposureRange.upper}"
-                    )
+                    camera.cameraControl
+                        .setExposureCompensationIndex(exposure)
 
-                } else {
                     Log.d(
                         LOG_TAG,
-                        "此裝置不支援曝光補償，" +
-                                "維持自動曝光"
+                        "相機曝光補償：$exposure"
                     )
                 }
 
-            } catch (exception: Exception) {
+            } catch (e: Exception) {
 
                 Log.e(
                     LOG_TAG,
                     "CameraX 啟動失敗",
-                    exception
+                    e
                 )
 
                 showToast(
-                    "相機啟動失敗：" +
-                            "${exception.message}"
+                    "相機啟動失敗：${e.message}"
                 )
             }
 
         }, ContextCompat.getMainExecutor(requireContext()))
     }
 
+    // ========================================
+    // 拍照
+    // ========================================
+
     private fun takePhoto() {
 
-        val capture =
-            imageCapture
-                ?: run {
-                    showToast(
-                        "相機尚未準備完成"
-                    )
-
-                    return
-                }
+        val capture = imageCapture ?: run {
+            showToast("相機尚未準備完成")
+            return
+        }
 
         setAnalysisButtonsEnabled(false)
 
-        val photoDirectory =
-            File(
-                requireContext()
-                    .getExternalFilesDir(null),
-                "photos"
-            ).apply {
-                mkdirs()
-            }
+        val photoDirectory = File(
+            requireContext().getExternalFilesDir(null),
+            "photos"
+        ).apply {
+            mkdirs()
+        }
 
-        val currentTime =
-            SimpleDateFormat(
-                "yyyyMMdd_HHmmss",
-                Locale.TAIWAN
-            ).format(
-                Date()
-            )
+        val time = SimpleDateFormat(
+            "yyyyMMdd_HHmmss_SSS",
+            Locale.TAIWAN
+        ).format(Date())
 
-        val photoFile =
-            File(
-                photoDirectory,
-                "IMG_$currentTime.jpg"
-            )
+        val photoFile = File(
+            photoDirectory,
+            "IMG_$time.jpg"
+        )
 
-        val outputOptions =
-            ImageCapture
-                .OutputFileOptions
-                .Builder(photoFile)
-                .build()
+        val options = ImageCapture.OutputFileOptions
+            .Builder(photoFile)
+            .build()
 
         capture.takePicture(
-            outputOptions,
-            ContextCompat.getMainExecutor(
-                requireContext()
-            ),
-            object :
-                ImageCapture.OnImageSavedCallback {
+            options,
+            ContextCompat.getMainExecutor(requireContext()),
+            object : ImageCapture.OnImageSavedCallback {
 
                 override fun onImageSaved(
                     outputFileResults:
                     ImageCapture.OutputFileResults
                 ) {
+
                     Log.d(
                         LOG_TAG,
-                        "照片儲存成功：" +
-                                photoFile.absolutePath
+                        "拍照成功：${photoFile.absolutePath}"
                     )
 
-                    sendPhotoToRoboflow(
-                        photoFile
-                    )
+                    sendPhotoToRoboflow(photoFile)
                 }
 
                 override fun onError(
-                    exception:
-                    ImageCaptureException
+                    exception: ImageCaptureException
                 ) {
-                    enableCaptureButton()
 
                     Log.e(
                         LOG_TAG,
@@ -320,996 +291,768 @@ class CameraFragment : Fragment() {
                         exception
                     )
 
+                    setAnalysisButtonsEnabled(true)
+
                     showToast(
-                        "拍照失敗：" +
-                                "${exception.message}"
+                        "拍照失敗：${exception.message}"
                     )
                 }
             }
         )
     }
 
+    // ========================================
+    // 從相簿匯入照片
+    // ========================================
+
     private fun importPhotoFromGallery(
         photoUri: Uri
     ) {
+
         setAnalysisButtonsEnabled(false)
 
-        viewLifecycleOwner
-            .lifecycleScope
-            .launch {
+        viewLifecycleOwner.lifecycleScope.launch {
 
-                try {
-                    val photoFile =
-                        withContext(
-                            Dispatchers.IO
-                        ) {
-                            copyGalleryPhotoToApp(
-                                photoUri
-                            )
-                        }
+            try {
 
-                    Log.d(
-                        LOG_TAG,
-                        "相簿照片匯入成功：" +
-                                photoFile.absolutePath
-                    )
-
-                    sendPhotoToRoboflow(
-                        photoFile
-                    )
-
-                } catch (
-                    exception: Exception
+                val photoFile = withContext(
+                    Dispatchers.IO
                 ) {
-                    Log.e(
-                        LOG_TAG,
-                        "匯入相簿照片失敗",
-                        exception
-                    )
-
-                    showToast(
-                        "無法讀取這張照片：" +
-                                (
-                                        exception.message
-                                            ?: "未知錯誤"
-                                        )
-                    )
-
-                    setAnalysisButtonsEnabled(
-                        true
-                    )
+                    copyGalleryPhotoToApp(photoUri)
                 }
+
+                sendPhotoToRoboflow(photoFile)
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+
+                Log.e(
+                    LOG_TAG,
+                    "匯入相簿照片失敗",
+                    e
+                )
+
+                showToast(
+                    "匯入失敗：${e.message}"
+                )
+
+                setAnalysisButtonsEnabled(true)
             }
+        }
     }
 
     private fun copyGalleryPhotoToApp(
-        photoUri: Uri
+        uri: Uri
     ): File {
 
-        val photoDirectory =
-            File(
-                requireContext()
-                    .getExternalFilesDir(null),
-                "photos"
-            ).apply {
-                mkdirs()
-            }
+        val directory = File(
+            requireContext().getExternalFilesDir(null),
+            "photos"
+        ).apply {
+            mkdirs()
+        }
 
-        val currentTime =
-            SimpleDateFormat(
-                "yyyyMMdd_HHmmss_SSS",
-                Locale.TAIWAN
-            ).format(
-                Date()
+        val time = SimpleDateFormat(
+            "yyyyMMdd_HHmmss_SSS",
+            Locale.TAIWAN
+        ).format(Date())
+
+        val outputFile = File(
+            directory,
+            "IMPORT_$time.jpg"
+        )
+
+        val input = requireContext()
+            .contentResolver
+            .openInputStream(uri)
+            ?: throw IllegalStateException(
+                "無法開啟選取的照片"
             )
 
-        val photoFile =
-            File(
-                photoDirectory,
-                "IMPORT_$currentTime.jpg"
-            )
-
-        val inputStream =
-            requireContext()
-                .contentResolver
-                .openInputStream(photoUri)
-                ?: throw IllegalStateException(
-                    "無法開啟選取的照片"
-                )
-
-        inputStream.use { input ->
-
-            FileOutputStream(
-                photoFile
-            ).use { output ->
-
-                input.copyTo(
-                    output
-                )
+        input.use { stream ->
+            FileOutputStream(outputFile).use { output ->
+                stream.copyTo(output)
             }
         }
 
         if (
-            !photoFile.exists() ||
-            photoFile.length() <= 0L
+            !outputFile.exists() ||
+            outputFile.length() == 0L
         ) {
-            photoFile.delete()
-
             throw IllegalStateException(
-                "選取的照片沒有內容"
+                "照片內容為空"
             )
         }
 
-        return photoFile
+        return outputFile
     }
+
+    // ========================================
+    // 呼叫 Roboflow Workflow
+    // ========================================
 
     private fun sendPhotoToRoboflow(
         photoFile: File
     ) {
-        if (
-            ROBOFLOW_API_KEY.isBlank() ||
-            ROBOFLOW_API_KEY.startsWith(
-                "請貼上"
-            )
-        ) {
-            showToast(
-                "Roboflow API Key 尚未設定"
-            )
 
-            enableCaptureButton()
+        val apiKey = roboflowApiKey
+
+        if (
+            apiKey.isBlank() ||
+            apiKey.contains("請填入") ||
+            apiKey.contains("請貼上")
+        ) {
+
+            showToast("請先設定 Roboflow API Key")
+
+            setAnalysisButtonsEnabled(true)
             return
         }
 
-        viewLifecycleOwner
-            .lifecycleScope
-            .launch {
+        viewLifecycleOwner.lifecycleScope.launch {
 
-                try {
-                    showToast(
-                        "正在辨識食物，請稍候"
-                    )
+            try {
 
-                    val base64Image =
-                        withContext(
-                            Dispatchers.IO
-                        ) {
-                            Log.d(
-                                LOG_TAG,
-                                "開始將照片轉成 Base64"
-                            )
+                showToast("正在辨識食物")
 
-                            ImageBase64Utils
-                                .fileToBase64(
-                                    file = photoFile,
-                                    maxWidth = 1920,
-                                    quality = 95
-                                )
-                        }
-
-                    val request =
-                        RoboflowRequest(
-                            apiKey =
-                                ROBOFLOW_API_KEY,
-                            inputs =
-                                RoboflowInputs(
-                                    image =
-                                        RoboflowImageInput(
-                                            type =
-                                                "base64",
-                                            value =
-                                                base64Image
-                                        )
-                                )
-                        )
-
-                    Log.d(
-                        LOG_TAG,
-                        "開始呼叫新的 RF-DETR " +
-                                "Workflow API"
-                    )
-
-                    val response =
-                        RoboflowClient
-                            .api
-                            .detectFood(
-                                request
-                            )
-
-                    if (
-                        !response.isSuccessful
-                    ) {
-                        val errorContent =
-                            response
-                                .errorBody()
-                                ?.string()
-                                ?: "沒有詳細錯誤內容"
-
-                        Log.e(
-                            LOG_TAG,
-                            "HTTP ${response.code()}：" +
-                                    errorContent
-                        )
-
-                        when (
-                            response.code()
-                        ) {
-                            400 -> {
-                                showToast(
-                                    "辨識失敗：" +
-                                            "傳送格式錯誤"
-                                )
-                            }
-
-                            401 -> {
-                                showToast(
-                                    "辨識失敗：" +
-                                            "API Key 無效"
-                                )
-                            }
-
-                            403 -> {
-                                showToast(
-                                    "辨識失敗：" +
-                                            "沒有 Workflow 權限"
-                                )
-                            }
-
-                            404 -> {
-                                showToast(
-                                    "辨識失敗：" +
-                                            "找不到 Workflow"
-                                )
-                            }
-
-                            else -> {
-                                showToast(
-                                    "辨識失敗：" +
-                                            "HTTP " +
-                                            "${response.code()}"
-                                )
-                            }
-                        }
-
-                        enableCaptureButton()
-                        return@launch
-                    }
-
-                    val responseBody =
-                        response.body()
-
-                    if (
-                        responseBody == null
-                    ) {
-                        showToast(
-                            "辨識失敗：" +
-                                    "回傳內容為空"
-                        )
-
-                        enableCaptureButton()
-                        return@launch
-                    }
-
-                    Log.d(
-                        LOG_TAG,
-                        "Roboflow 辨識成功"
-                    )
-
-                    Log.d(
-                        LOG_TAG,
-                        "完整結果：$responseBody"
-                    )
-
-                    val rawDetections =
-                        parseDetections(
-                            responseBody.outputs
-                        )
-
-                    if (
-                        rawDetections.isEmpty()
-                    ) {
-                        showToast(
-                            "未辨識到食物，" +
-                                    "請重新拍攝"
-                        )
-
-                        enableCaptureButton()
-                        return@launch
-                    }
-
-                    val detections =
-                        estimateFoodPortions(
-                            rawDetections
-                        )
-
-                    detections.forEach {
-                            detection ->
-
-                        Log.d(
-                            "FOOD_PORTION",
-                            """
-                            食物：${detection.className}
-                            信心度：${formatNumber(detection.confidence * 100)}%
-                            中心座標：(${detection.x}, ${detection.y})
-                            辨識框：${detection.width} × ${detection.height}
-                            框面積：${detection.boxArea}
-                            便當占比：${formatNumber(detection.areaRatio * 100)}%
-                            推估重量：${formatNumber(detection.estimatedGrams)}克
-                            """.trimIndent()
-                        )
-                    }
-
-                    val nutritionRecords =
-                        withContext(
-                            Dispatchers.IO
-                        ) {
-                            detections
-                                .mapNotNull {
-                                        detection ->
-
-                                    try {
-                                        foodDatabaseHelper
-                                            .findFoodByName(
-                                                detection
-                                                    .className
-                                            )
-                                            ?.let {
-                                                    food ->
-
-                                                NutritionRecord(
-                                                    detection =
-                                                        detection,
-                                                    nutrition =
-                                                        gson
-                                                            .toJsonTree(
-                                                                food
-                                                            )
-                                                            .asJsonObject
-                                                )
-                                            }
-
-                                    } catch (
-                                        exception:
-                                        Exception
-                                    ) {
-                                        Log.e(
-                                            LOG_TAG,
-                                            "查詢資料庫失敗：" +
-                                                    detection
-                                                        .className,
-                                            exception
-                                        )
-
-                                        null
-                                    }
-                                }
-                        }
-
-                    val foodName =
-                        buildFoodName(
-                            detections,
-                            nutritionRecords
-                        )
-
-                    val totalCalories =
-                        sumNutrient(
-                            nutritionRecords,
-                            listOf(
-                                "caloriesKcal",
-                                "calories_kcal",
-                                "calories"
-                            )
-                        )?.roundToInt()
-                            ?: 0
-
-                    val nutritionText =
-                        buildNutritionText(
-                            detections,
-                            nutritionRecords
-                        )
-
-                    if (
-                        !isAdded ||
-                        _binding == null
-                    ) {
-                        return@launch
-                    }
-
-                    parentFragmentManager
-                        .beginTransaction()
-                        .replace(
-                            R.id.fragmentContainer,
-                            ResultFragment
-                                .newInstance(
-                                    photoPath =
-                                        photoFile
-                                            .absolutePath,
-                                    foodName =
-                                        foodName,
-                                    kcal =
-                                        totalCalories,
-                                    advice =
-                                        nutritionText
-                                )
-                        )
-                        .addToBackStack(null)
-                        .commit()
-
-                } catch (
-                    exception: Exception
+                val base64Image = withContext(
+                    Dispatchers.IO
                 ) {
+                    ImageBase64Utils.fileToBase64(
+                        file = photoFile,
+                        maxWidth = 1920,
+                        quality = 95
+                    )
+                }
+
+                val request = RoboflowRequest(
+                    apiKey = apiKey,
+                    inputs = RoboflowInputs(
+                        image = RoboflowImageInput(
+                            type = "base64",
+                            value = base64Image
+                        )
+                    )
+                )
+
+                val response = RoboflowClient.api
+                    .detectFood(request)
+
+                if (!response.isSuccessful) {
+
+                    val errorMessage =
+                        response.errorBody()
+                            ?.string()
+                            .orEmpty()
+
                     Log.e(
                         LOG_TAG,
-                        "Roboflow 呼叫失敗",
-                        exception
+                        "Roboflow HTTP ${response.code()}：" +
+                                errorMessage
                     )
 
-                    showToast(
-                        "連線失敗：" +
-                                "${exception.message}"
-                    )
+                    val message = when (response.code()) {
+                        400 -> "傳送格式錯誤"
+                        401 -> "API Key 無效"
+                        403 -> "API Key 沒有 Workflow 權限"
+                        404 -> "找不到 Roboflow Workflow"
+                        429 -> "Roboflow 請求次數受限"
+                        else -> "HTTP ${response.code()}"
+                    }
 
-                    enableCaptureButton()
+                    showToast("辨識失敗：$message")
+                    setAnalysisButtonsEnabled(true)
+
+                    return@launch
                 }
+
+                val body = response.body()
+
+                if (body == null) {
+                    showToast("辨識失敗：沒有回傳資料")
+                    setAnalysisButtonsEnabled(true)
+                    return@launch
+                }
+
+                val rawDetections = parseDetections(
+                    body.outputs
+                )
+
+                if (rawDetections.isEmpty()) {
+
+                    showToast("未辨識到食物，請重新拍攝")
+                    setAnalysisButtonsEnabled(true)
+
+                    return@launch
+                }
+
+                // 每個偵測框都保留各自估算重量
+                val detections = estimateFoodPortions(
+                    rawDetections
+                )
+
+                detections.forEach { detection ->
+
+                    Log.d(
+                        "FOOD_PORTION",
+                        "${detection.className} " +
+                                "重量=${formatNumber(detection.estimatedGrams)}g " +
+                                "占比=${formatNumber(detection.areaRatio * 100)}%"
+                    )
+                }
+
+                // 對每一種食物查詢 SQLite
+                val nutritionRecords = withContext(
+                    Dispatchers.IO
+                ) {
+
+                    detections.mapNotNull { detection ->
+
+                        try {
+
+                            val food =
+                                foodDatabaseHelper.findFoodByName(
+                                    detection.className
+                                )
+
+                            if (food == null) {
+
+                                Log.w(
+                                    "FOOD_DATABASE",
+                                    "查不到食物：" +
+                                            detection.className
+                                )
+
+                                null
+
+                            } else {
+
+                                NutritionRecord(
+                                    detection = detection,
+                                    food = food
+                                )
+                            }
+
+                        } catch (e: Exception) {
+
+                            Log.e(
+                                "FOOD_DATABASE",
+                                "查詢失敗：" +
+                                        detection.className,
+                                e
+                            )
+
+                            null
+                        }
+                    }
+                }
+
+                Log.d(
+                    LOG_TAG,
+                    "辨識 ${detections.size} 項，" +
+                            "資料庫匹配 ${nutritionRecords.size} 項"
+                )
+
+                // 將完整食材、重量與營養資料傳給結果頁
+                val foodName = buildFoodName(
+                    detections,
+                    nutritionRecords
+                )
+
+                val nutritionText = buildNutritionText(
+                    detections,
+                    nutritionRecords
+                )
+
+                val totalCalories = sumNutrient(
+                    nutritionRecords
+                ) {
+                    it.caloriesKcal
+                }?.roundToInt() ?: 0
+
+                if (!isAdded || _binding == null) {
+                    return@launch
+                }
+
+                parentFragmentManager.beginTransaction()
+                    .replace(
+                        R.id.fragmentContainer,
+                        ResultFragment.newInstance(
+                            photoPath = photoFile.absolutePath,
+                            foodName = foodName,
+                            kcal = totalCalories,
+                            advice = nutritionText
+                        )
+                    )
+                    .addToBackStack(null)
+                    .commit()
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+
+                Log.e(
+                    LOG_TAG,
+                    "Roboflow 辨識失敗",
+                    e
+                )
+
+                showToast(
+                    "辨識失敗：${e.message}"
+                )
+
+                setAnalysisButtonsEnabled(true)
             }
+        }
     }
+
+    // ========================================
+    // 解析 Roboflow 的 JSON
+    // ========================================
 
     private fun parseDetections(
         outputs: List<JsonElement>
     ): List<DetectedFood> {
 
-        val result =
-            mutableListOf<DetectedFood>()
+        val result = mutableListOf<DetectedFood>()
 
         outputs.forEach { output ->
-
-            collectDetections(
-                output,
-                result
-            )
+            collectDetections(output, result)
         }
 
-        return result
-            .filter {
-                it.className.isNotBlank()
-            }
+        return result.filter {
+            it.className.isNotBlank()
+        }
     }
 
     private fun collectDetections(
         element: JsonElement,
         result: MutableList<DetectedFood>
     ) {
+
         when {
+
             element.isJsonArray -> {
 
-                element
-                    .asJsonArray
-                    .forEach { child ->
-
-                        collectDetections(
-                            child,
-                            result
-                        )
-                    }
+                element.asJsonArray.forEach { child ->
+                    collectDetections(child, result)
+                }
             }
 
             element.isJsonObject -> {
 
-                val jsonObject =
-                    element.asJsonObject
+                val obj = element.asJsonObject
 
-                val className =
-                    jsonString(
-                        jsonObject,
-                        "class",
-                        "class_name",
-                        "label"
-                    )
+                val name = jsonString(
+                    obj,
+                    "class",
+                    "class_name",
+                    "label"
+                )
 
-                if (
-                    !className.isNullOrBlank()
-                ) {
-                    val confidence =
-                        jsonDouble(
-                            jsonObject,
-                            "confidence",
-                            "score"
-                        ) ?: 0.0
+                if (!name.isNullOrBlank()) {
 
-                    val x =
-                        jsonDouble(
-                            jsonObject,
-                            "x"
-                        ) ?: 0.0
+                    val confidence = jsonDouble(
+                        obj,
+                        "confidence",
+                        "score"
+                    ) ?: 0.0
 
-                    val y =
-                        jsonDouble(
-                            jsonObject,
-                            "y"
-                        ) ?: 0.0
+                    val x = jsonDouble(obj, "x") ?: 0.0
+                    val y = jsonDouble(obj, "y") ?: 0.0
 
                     val width =
-                        jsonDouble(
-                            jsonObject,
-                            "width"
-                        ) ?: 0.0
+                        jsonDouble(obj, "width") ?: 0.0
 
                     val height =
-                        jsonDouble(
-                            jsonObject,
-                            "height"
-                        ) ?: 0.0
-
-                    val boxArea =
-                        width * height
+                        jsonDouble(obj, "height") ?: 0.0
 
                     result.add(
                         DetectedFood(
-                            className =
-                                className.trim(),
-                            confidence =
-                                confidence,
-                            x =
-                                x,
-                            y =
-                                y,
-                            width =
-                                width,
-                            height =
-                                height,
-                            boxArea =
-                                boxArea
+                            className = name.trim(),
+                            confidence = confidence,
+                            x = x,
+                            y = y,
+                            width = width,
+                            height = height,
+                            boxArea = width * height
                         )
                     )
                 }
 
-                jsonObject
-                    .entrySet()
-                    .forEach { entry ->
-
-                        collectDetections(
-                            entry.value,
-                            result
-                        )
-                    }
+                obj.entrySet().forEach { entry ->
+                    collectDetections(
+                        entry.value,
+                        result
+                    )
+                }
             }
         }
     }
+
+    // ========================================
+    // 根據辨識框估算食物重量
+    //
+    // 重要：
+    // 500 克是示範用整份便當假設重量，
+    // 並非相機測量結果。
+    // ========================================
 
     private fun estimateFoodPortions(
         detections: List<DetectedFood>
     ): List<DetectedFood> {
 
-        if (
-            detections.isEmpty()
-        ) {
+        if (detections.isEmpty()) {
             return emptyList()
         }
 
-        val weightedAreas =
-            detections.map {
-                    detection ->
+        val weightedAreas = detections.map {
 
-                detection.boxArea *
-                        getFoodDensityFactor(
-                            detection.className
-                        )
-            }
+            val safeArea =
+                it.boxArea.coerceAtLeast(0.0)
 
-        val totalWeightedArea =
-            weightedAreas.sum()
+            safeArea * getFoodDensityFactor(
+                it.className
+            )
+        }
 
-        if (
-            totalWeightedArea <= 0.0
-        ) {
-            val equalRatio =
-                1.0 /
-                        detections.size
+        val totalArea = weightedAreas.sum()
 
-            val equalGrams =
+        if (totalArea <= 0.0) {
+
+            val grams =
                 TOTAL_BENTO_WEIGHT_GRAMS /
                         detections.size
 
-            return detections.map {
-                    detection ->
+            val ratio =
+                1.0 / detections.size
 
-                detection.copy(
-                    areaRatio =
-                        equalRatio,
-                    estimatedGrams =
-                        equalGrams
+            return detections.map {
+                it.copy(
+                    areaRatio = ratio,
+                    estimatedGrams = grams
                 )
             }
         }
 
-        return detections
-            .mapIndexed {
-                    index,
-                    detection ->
+        return detections.mapIndexed { index, food ->
 
-                val areaRatio =
-                    weightedAreas[index] /
-                            totalWeightedArea
+            val ratio =
+                weightedAreas[index] / totalArea
 
-                val estimatedGrams =
-                    TOTAL_BENTO_WEIGHT_GRAMS *
-                            areaRatio
-
-                detection.copy(
-                    areaRatio =
-                        areaRatio,
-                    estimatedGrams =
-                        estimatedGrams
-                )
-            }
+            food.copy(
+                areaRatio = ratio,
+                estimatedGrams =
+                    TOTAL_BENTO_WEIGHT_GRAMS * ratio
+            )
+        }
     }
+
+    // ========================================
+    // 食物密度權重
+    // 只用於粗略重量分配
+    // ========================================
 
     private fun getFoodDensityFactor(
         foodName: String
     ): Double {
 
-        val name =
-            foodName
-                .trim()
-                .lowercase()
+        val name = foodName
+            .trim()
+            .lowercase(Locale.ROOT)
 
         return when {
-            name.contains(
-                "rice"
-            ) -> 1.20
 
-            name.contains(
-                "chicken"
-            ) -> 1.10
+            "rice" in name -> 1.20
 
-            name.contains(
-                "pork"
-            ) -> 1.10
+            "chicken" in name -> 1.10
 
-            name.contains(
-                "beef"
-            ) -> 1.10
+            "pork" in name -> 1.10
 
-            name.contains(
-                "fish"
-            ) -> 1.05
+            "beef" in name -> 1.10
 
-            name.contains(
-                "egg"
-            ) -> 1.00
+            "fish" in name -> 1.05
 
-            name.contains(
-                "winter noodles"
-            ) -> 0.85
+            "egg" in name -> 1.00
 
-            name.contains(
-                "noodle"
-            ) -> 0.90
+            "noodle" in name -> 0.90
 
-            name.contains(
-                "tofu"
-            ) -> 0.90
+            "tofu" in name -> 0.90
 
-            name.contains(
-                "cabbage"
-            ) -> 0.55
+            "spinach" in name -> 0.55
 
-            name.contains(
-                "brocoli"
-            ) ||
-                    name.contains(
-                        "broccoli"
-                    ) -> 0.55
+            "cabbage" in name -> 0.55
 
-            name.contains(
-                "vegetable"
-            ) -> 0.55
+            "broccoli" in name ||
+                    "brocoli" in name -> 0.55
+
+            "vegetable" in name -> 0.55
 
             else -> 0.85
         }
     }
+
+    // ========================================
+    // 建立食物名稱
+    // ========================================
 
     private fun buildFoodName(
         detections: List<DetectedFood>,
         records: List<NutritionRecord>
     ): String {
 
-        return detections
-            .joinToString(
-                "、"
-            ) { detection ->
+        val remaining = records.toMutableList()
 
-                val record =
-                    records
-                        .firstOrNull {
-                            it.detection
-                                .className
-                                .equals(
-                                    detection.className,
-                                    ignoreCase = true
-                                )
-                        }
+        return detections.joinToString("、") { detection ->
 
-                if (
-                    record == null
-                ) {
-                    detection.className
-
-                } else {
-                    jsonString(
-                        record.nutrition,
-                        "tfdaName",
-                        "tfda_name"
-                    )?.takeIf {
-                        it.isNotBlank()
-                    }
-                        ?: jsonString(
-                            record.nutrition,
-                            "name"
-                        )
-                        ?: detection.className
-                }
+            val index = remaining.indexOfFirst {
+                it.detection == detection
             }
+
+            val record = if (index >= 0) {
+                remaining.removeAt(index)
+            } else {
+                null
+            }
+
+            record?.food?.displayName
+                ?.takeIf { it.isNotBlank() }
+                ?: detection.className
+        }
     }
+
+    // ========================================
+    // 最重要的修正：
+    // 每一項食物都產生完整紀錄
+    // 查不到資料庫也保留重量
+    // ========================================
 
     private fun buildNutritionText(
         detections: List<DetectedFood>,
         records: List<NutritionRecord>
     ): String {
 
-        if (
-            records.isEmpty()
-        ) {
-            return buildString {
-                append(
-                    "已辨識："
-                )
-
-                append(
-                    detections
-                        .joinToString(
-                            "、"
-                        ) {
-                            it.className
-                        }
-                )
-
-                append(
-                    "\n資料庫暫時找不到" +
-                            "這些食物的營養資料。"
-                )
-            }
+        if (detections.isEmpty()) {
+            return "沒有辨識到食材"
         }
 
-        val builder =
-            StringBuilder()
+        val builder = StringBuilder()
 
-        builder.append(
-            "份量估算方式：" +
-                    "以整個便當約" +
-                    "${formatNumber(TOTAL_BENTO_WEIGHT_GRAMS)}" +
-                    "克計算\n"
+        builder.appendLine(
+            "份量估算方式：以整份便當約 " +
+                    "${formatNumber(TOTAL_BENTO_WEIGHT_GRAMS)} 克估算"
         )
 
-        builder.append(
-            "各食材推估營養：\n"
-        )
+        builder.appendLine()
+        builder.appendLine("各食材推估營養：")
 
-        records.forEachIndexed {
-                index,
-                record ->
+        val remaining = records.toMutableList()
 
-            val displayName =
-                jsonString(
-                    record.nutrition,
-                    "tfdaName",
-                    "tfda_name"
-                )?.takeIf {
-                    it.isNotBlank()
-                }
-                    ?: jsonString(
-                        record.nutrition,
-                        "name"
-                    )
-                    ?: record
-                        .detection
-                        .className
+        detections.forEachIndexed { index, detection ->
 
-            builder.append(
-                "\n${index + 1}. " +
-                        "$displayName\n"
-            )
+            val recordIndex = remaining.indexOfFirst {
+                it.detection == detection
+            }
 
-            builder.append(
+            val record = if (recordIndex >= 0) {
+                remaining.removeAt(recordIndex)
+            } else {
+                null
+            }
+
+            val name =
+                record?.food?.displayName
+                    ?.takeIf { it.isNotBlank() }
+                    ?: detection.className
+
+            val grams =
+                detection.estimatedGrams
+
+            builder.appendLine()
+            builder.appendLine("${index + 1}. $name")
+
+            builder.appendLine(
                 "辨識信心度：" +
-                        "${
-                            formatNumber(
-                                record
-                                    .detection
-                                    .confidence *
-                                        100
-                            )
-                        }%\n"
+                        "${formatNumber(detection.confidence * 100)}%"
             )
 
-            builder.append(
+            builder.appendLine(
                 "便當占比：" +
-                        "${
-                            formatNumber(
-                                record
-                                    .detection
-                                    .areaRatio *
-                                        100
-                            )
-                        }%\n"
+                        "${formatNumber(detection.areaRatio * 100)}%"
             )
 
-            builder.append(
-                "推估份量：" +
-                        "${
-                            formatNumber(
-                                record
-                                    .detection
-                                    .estimatedGrams
-                            )
-                        }克\n"
-            )
+            if (grams.isFinite() && grams > 0.0) {
 
-            NUTRIENT_SPECS
-                .forEach { spec ->
+                builder.appendLine(
+                    "推估份量：" +
+                            "${formatNumber(grams)}克"
+                )
 
-                    val valuePer100Gram =
-                        jsonDouble(
-                            record.nutrition,
-                            *spec
-                                .keys
-                                .toTypedArray()
-                        )
+            } else {
 
-                    if (
-                        valuePer100Gram != null
-                    ) {
-                        val estimatedValue =
-                            valuePer100Gram *
-                                    record
-                                        .detection
-                                        .estimatedGrams /
-                                    100.0
+                builder.appendLine(
+                    "推估份量：未估算"
+                )
+            }
 
-                        builder.append(
-                            "${spec.label}：" +
-                                    "${
-                                        formatNumber(
-                                            estimatedValue
-                                        )
-                                    } " +
-                                    "${spec.unit}\n"
-                        )
+            // 不論查到或沒查到食物，都輸出所有營養欄位
+            NUTRIENT_SPECS.forEach { spec ->
+
+                val valuePer100g =
+                    record?.food?.let {
+                        spec.valueOf(it)
                     }
+
+                val value = if (
+                    valuePer100g != null &&
+                    grams.isFinite() &&
+                    grams > 0.0
+                ) {
+
+                    valuePer100g * grams / 100.0
+
+                } else {
+                    null
                 }
-        }
 
-        builder.append(
-            "\n本餐推估總營養：\n"
-        )
+                if (value != null) {
 
-        NUTRIENT_SPECS
-            .forEach { spec ->
-
-                val total =
-                    sumNutrient(
-                        records,
-                        spec.keys
+                    builder.appendLine(
+                        "${spec.label}：" +
+                                "${formatNumber(value)} ${spec.unit}"
                     )
 
-                if (
-                    total != null
-                ) {
-                    builder.append(
-                        "${spec.label}：" +
-                                "${
-                                    formatNumber(
-                                        total
-                                    )
-                                } " +
-                                "${spec.unit}\n"
+                } else {
+
+                    builder.appendLine(
+                        "${spec.label}：無資料"
                     )
                 }
             }
 
-        val matchedNames =
-            records
-                .map {
-                    it.detection
-                        .className
-                        .lowercase()
-                }
-                .toSet()
+            if (record == null) {
 
-        val notFound =
-            detections
-                .filter {
-                    it.className
-                        .lowercase() !in matchedNames
-                }
+                Log.w(
+                    "FOOD_PORTION",
+                    "沒有營養匹配，但保留重量：" +
+                            "${detection.className} " +
+                            "${formatNumber(grams)}g"
+                )
+            }
+        }
 
-        if (
-            notFound.isNotEmpty()
-        ) {
-            builder.append(
-                "\n資料庫未找到："
-            )
+        builder.appendLine()
+        builder.appendLine("本餐推估總營養：")
 
-            builder.append(
-                notFound
-                    .joinToString(
-                        "、"
-                    ) {
-                        it.className
-                    }
+        NUTRIENT_SPECS.forEach { spec ->
+
+            // 只要有任何一項無資料，就不把部分合計當作完整合計
+            val complete =
+                records.size == detections.size &&
+                        records.all {
+                            spec.valueOf(it.food) != null
+                        }
+
+            if (complete) {
+
+                val total = sumNutrient(
+                    records,
+                    spec.valueOf
+                )
+
+                builder.appendLine(
+                    "${spec.label}：" +
+                            "${total?.let { formatNumber(it) } ?: "無資料"} " +
+                            spec.unit
+                )
+
+            } else {
+
+                builder.appendLine(
+                    "${spec.label}：無資料"
+                )
+            }
+        }
+
+        if (records.size < detections.size) {
+
+            builder.appendLine()
+            builder.appendLine(
+                "注意：部分食物查不到營養資料，" +
+                        "請確認食材名稱及重量。"
             )
         }
 
-        return builder
-            .toString()
-            .trim()
+        return builder.toString().trim()
     }
+
+    // ========================================
+    // 營養總量計算
+    // ========================================
 
     private fun sumNutrient(
         records: List<NutritionRecord>,
-        keys: List<String>
+        valueOf: (FoodNutrition) -> Double?
     ): Double? {
 
-        val values =
-            records
-                .mapNotNull { record ->
+        if (records.isEmpty()) return null
 
-                    val nutrientPer100Gram =
-                        jsonDouble(
-                            record.nutrition,
-                            *keys.toTypedArray()
-                        )
+        val values = records.mapNotNull { record ->
 
-                    if (
-                        nutrientPer100Gram == null
-                    ) {
-                        null
+            val per100g = valueOf(record.food)
 
-                    } else {
-                        nutrientPer100Gram *
-                                record
-                                    .detection
-                                    .estimatedGrams /
-                                100.0
-                    }
-                }
+            val grams =
+                record.detection.estimatedGrams
+
+            if (
+                per100g == null ||
+                !grams.isFinite() ||
+                grams <= 0.0
+            ) {
+                null
+            } else {
+                per100g * grams / 100.0
+            }
+        }
 
         return if (
-            values.isEmpty()
+            values.size == records.size
         ) {
-            null
-        } else {
             values.sum()
+        } else {
+            null
         }
     }
 
+    // ========================================
+    // JSON 讀取工具
+    // ========================================
+
     private fun jsonString(
-        jsonObject: JsonObject,
-        vararg keys: String
+        obj: JsonObject,
+        vararg names: String
     ): String? {
 
-        keys.forEach { key ->
+        for (name in names) {
 
-            val value =
-                jsonObject.get(key)
+            val value = obj.get(name)
 
             if (
                 value != null &&
                 !value.isJsonNull &&
                 value.isJsonPrimitive
             ) {
-                return runCatching {
+
+                val result = runCatching {
                     value.asString
                 }.getOrNull()
+
+                if (!result.isNullOrBlank()) {
+                    return result
+                }
             }
         }
 
@@ -1317,30 +1060,29 @@ class CameraFragment : Fragment() {
     }
 
     private fun jsonDouble(
-        jsonObject: JsonObject,
-        vararg keys: String
+        obj: JsonObject,
+        vararg names: String
     ): Double? {
 
-        keys.forEach { key ->
+        for (name in names) {
 
-            val value =
-                jsonObject.get(key)
+            val value = obj.get(name)
 
             if (
                 value != null &&
                 !value.isJsonNull &&
                 value.isJsonPrimitive
             ) {
-                val number =
-                    runCatching {
-                        value.asDouble
-                    }.getOrNull()
+
+                val result = runCatching {
+                    value.asDouble
+                }.getOrNull()
 
                 if (
-                    number != null &&
-                    number.isFinite()
+                    result != null &&
+                    result.isFinite()
                 ) {
-                    return number
+                    return result
                 }
             }
         }
@@ -1348,59 +1090,52 @@ class CameraFragment : Fragment() {
         return null
     }
 
+    // ========================================
+    // 畫面與格式工具
+    // ========================================
+
     private fun formatNumber(
-        value: Double
+        number: Double
     ): String {
 
         return DecimalFormat(
             "0.##"
-        ).format(
-            value
-        )
-    }
-
-    private fun enableCaptureButton() {
-        setAnalysisButtonsEnabled(
-            true
-        )
+        ).format(number)
     }
 
     private fun setAnalysisButtonsEnabled(
         enabled: Boolean
     ) {
-        _binding
-            ?.btnCapture
-            ?.isEnabled =
-            enabled
 
-        _binding
-            ?.btnImportPhoto
-            ?.isEnabled =
-            enabled
+        _binding?.btnCapture?.isEnabled = enabled
+
+        _binding?.btnImportPhoto?.isEnabled = enabled
     }
 
     private fun showToast(
         message: String
     ) {
-        if (
-            !isAdded
-        ) {
-            return
-        }
+
+        if (!isAdded) return
 
         Toast.makeText(
             requireContext(),
             message,
-            Toast.LENGTH_SHORT
+            Toast.LENGTH_LONG
         ).show()
     }
 
     override fun onDestroyView() {
-        super.onDestroyView()
 
         imageCapture = null
         _binding = null
+
+        super.onDestroyView()
     }
+
+    // ========================================
+    // 資料類別
+    // ========================================
 
     private data class DetectedFood(
         val className: String,
@@ -1416,197 +1151,148 @@ class CameraFragment : Fragment() {
 
     private data class NutritionRecord(
         val detection: DetectedFood,
-        val nutrition: JsonObject
+        val food: FoodNutrition
     )
 
     private data class NutrientSpec(
         val label: String,
         val unit: String,
-        val keys: List<String>
+        val valueOf: (FoodNutrition) -> Double?
     )
+
+    // ========================================
+    // 常數與全部營養項目
+    // ========================================
 
     companion object {
 
-        private const val TOTAL_BENTO_WEIGHT_GRAMS =
-            500.0
+        private const val LOG_TAG = "ROBOFLOW"
 
-        private const val DEFAULT_EXPOSURE_COMPENSATION =
-            -8
+        // 假設一份便當為 500 克，僅供估算
+        private const val TOTAL_BENTO_WEIGHT_GRAMS = 500.0
 
-        /*
-         * 請把下面內容換成重新產生的
-         * Roboflow API Key。
-         */
-        private const val ROBOFLOW_API_KEY =
-            "9iEd3YUCqmwgvVfMGhr2"
+        private const val DEFAULT_EXPOSURE_COMPENSATION = -8
 
-        private const val LOG_TAG =
-            "ROBOFLOW"
+        private val NUTRIENT_SPECS = listOf(
 
-        private val NUTRIENT_SPECS =
-            listOf(
-                NutrientSpec(
-                    label = "熱量",
-                    unit = "kcal",
-                    keys = listOf(
-                        "caloriesKcal",
-                        "calories_kcal",
-                        "calories"
-                    )
-                ),
-                NutrientSpec(
-                    label = "蛋白質",
-                    unit = "g",
-                    keys = listOf(
-                        "proteinG",
-                        "protein_g",
-                        "protein"
-                    )
-                ),
-                NutrientSpec(
-                    label = "脂肪",
-                    unit = "g",
-                    keys = listOf(
-                        "fatG",
-                        "fat_g",
-                        "fat"
-                    )
-                ),
-                NutrientSpec(
-                    label = "碳水化合物",
-                    unit = "g",
-                    keys = listOf(
-                        "carbsG",
-                        "carbs_g",
-                        "carbs"
-                    )
-                ),
-                NutrientSpec(
-                    label = "膳食纖維",
-                    unit = "g",
-                    keys = listOf(
-                        "fiberG",
-                        "fiber_g",
-                        "fiber"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 A",
-                    unit = "μg RAE",
-                    keys = listOf(
-                        "vitaminAUgRe",
-                        "vitAUgRe",
-                        "vitaminA",
-                        "vit_a_ug_re"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 D",
-                    unit = "μg",
-                    keys = listOf(
-                        "vitaminDUg",
-                        "vitDUg",
-                        "vitaminD",
-                        "vit_d_ug"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 E",
-                    unit = "mg",
-                    keys = listOf(
-                        "vitaminEMg",
-                        "vitEMg",
-                        "vitaminE",
-                        "vit_e_mg"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 K1",
-                    unit = "μg",
-                    keys = listOf(
-                        "vitaminK1Ug",
-                        "vitK1Ug",
-                        "vitaminK1",
-                        "vit_k1_ug"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 C",
-                    unit = "mg",
-                    keys = listOf(
-                        "vitaminCMg",
-                        "vitCMg",
-                        "vitaminC",
-                        "vit_c_mg"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 B1",
-                    unit = "mg",
-                    keys = listOf(
-                        "vitaminB1Mg",
-                        "b1Mg",
-                        "vitaminB1",
-                        "b1_mg"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 B2",
-                    unit = "mg",
-                    keys = listOf(
-                        "vitaminB2Mg",
-                        "b2Mg",
-                        "vitaminB2",
-                        "b2_mg"
-                    )
-                ),
-                NutrientSpec(
-                    label = "菸鹼素",
-                    unit = "mg",
-                    keys = listOf(
-                        "niacinMg",
-                        "niacin",
-                        "niacin_mg"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 B6",
-                    unit = "mg",
-                    keys = listOf(
-                        "vitaminB6Mg",
-                        "b6Mg",
-                        "vitaminB6",
-                        "b6_mg"
-                    )
-                ),
-                NutrientSpec(
-                    label = "維生素 B12",
-                    unit = "μg",
-                    keys = listOf(
-                        "vitaminB12Ug",
-                        "b12Ug",
-                        "vitaminB12",
-                        "b12_ug"
-                    )
-                ),
-                NutrientSpec(
-                    label = "鈉",
-                    unit = "mg",
-                    keys = listOf(
-                        "sodiumMg",
-                        "sodium_mg",
-                        "sodium"
-                    )
-                ),
-                NutrientSpec(
-                    label = "鉀",
-                    unit = "mg",
-                    keys = listOf(
-                        "potassiumMg",
-                        "potassium_mg",
-                        "potassium"
-                    )
-                )
-            )
+            NutrientSpec(
+                "熱量",
+                "kcal"
+            ) {
+                it.caloriesKcal
+            },
+
+            NutrientSpec(
+                "蛋白質",
+                "g"
+            ) {
+                it.proteinG
+            },
+
+            NutrientSpec(
+                "脂肪",
+                "g"
+            ) {
+                it.fatG
+            },
+
+            NutrientSpec(
+                "碳水",
+                "g"
+            ) {
+                it.carbsG
+            },
+
+            NutrientSpec(
+                "膳食纖維",
+                "g"
+            ) {
+                it.fiberG
+            },
+
+            NutrientSpec(
+                "維生素 A",
+                "μg RE"
+            ) {
+                it.vitaminAUgRe
+            },
+
+            NutrientSpec(
+                "維生素 D",
+                "μg"
+            ) {
+                it.vitaminDUg
+            },
+
+            NutrientSpec(
+                "維生素 E",
+                "mg"
+            ) {
+                it.vitaminEMg
+            },
+
+            NutrientSpec(
+                "維生素 K1",
+                "μg"
+            ) {
+                it.vitaminK1Ug
+            },
+
+            NutrientSpec(
+                "維生素 C",
+                "mg"
+            ) {
+                it.vitaminCMg
+            },
+
+            NutrientSpec(
+                "維生素 B1",
+                "mg"
+            ) {
+                it.vitaminB1Mg
+            },
+
+            NutrientSpec(
+                "維生素 B2",
+                "mg"
+            ) {
+                it.vitaminB2Mg
+            },
+
+            NutrientSpec(
+                "菸鹼素",
+                "mg NE"
+            ) {
+                it.niacinMg
+            },
+
+            NutrientSpec(
+                "維生素 B6",
+                "mg"
+            ) {
+                it.vitaminB6Mg
+            },
+
+            NutrientSpec(
+                "維生素 B12",
+                "μg"
+            ) {
+                it.vitaminB12Ug
+            },
+
+            NutrientSpec(
+                "鈉",
+                "mg"
+            ) {
+                it.sodiumMg
+            },
+
+            NutrientSpec(
+                "鉀",
+                "mg"
+            ) {
+                it.potassiumMg
+            }
+        )
     }
 }

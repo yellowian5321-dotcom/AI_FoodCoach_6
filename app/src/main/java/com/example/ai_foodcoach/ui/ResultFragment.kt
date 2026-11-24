@@ -5,18 +5,23 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.ai_foodcoach.MainActivity
 import com.example.ai_foodcoach.R
 import com.example.ai_foodcoach.assistant.MealSuggestionInput
+import com.example.ai_foodcoach.data.FoodDatabaseHelper
+import com.example.ai_foodcoach.data.FoodNutrition
 import com.example.ai_foodcoach.data.UserPrefs
 import com.example.ai_foodcoach.databinding.FragmentResultBinding
 import com.google.firebase.Firebase
@@ -24,7 +29,9 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -38,14 +45,20 @@ class ResultFragment : Fragment() {
 
     private lateinit var prefs: UserPrefs
 
+    private val foodDatabaseHelper by lazy {
+        FoodDatabaseHelper(requireContext().applicationContext)
+    }
+
     private var photoPath = ""
     private var foodName = ""
     private var kcal = 0
     private var nutritionText = ""
     private var aiAdvice = ""
 
-    private var parsedFoodItems: List<ResultFoodItem> =
-        emptyList()
+    private var parsedFoodItems: MutableList<ResultFoodItem> =
+        mutableListOf()
+
+    private var hasManualEdits = false
 
     private val model by lazy {
         Firebase.ai(
@@ -114,33 +127,104 @@ class ResultFragment : Fragment() {
                 parseFoodItems(
                     nutritionText
                 )
+            ).toMutableList()
+
+        if (parsedFoodItems.isEmpty()) {
+            parsedFoodItems.addAll(
+                foodName
+                    .split("、")
+                    .map { removeConfidenceText(it.trim()) }
+                    .filter { it.isNotBlank() }
+                    .map { emptyFoodItem(it) }
             )
+        }
 
-        showNutritionSummary(
-            parsedFoodItems
-        )
+        refreshResult()
 
-        showFoodList(
-            parsedFoodItems
-        )
-
-        showMicronutrients(
-            parsedFoodItems
-        )
-
-        showAdvice(
-            parsedFoodItems
-        )
-
-        requestCatMealSuggestion()
+        // 辨識完成後，保留所有食材並嘗試補齊本機營養資料。
+        // 查不到份量時不會憑空產生重量或熱量。
+        hydrateFoodsFromDatabase()
 
         setupButtons()
     }
 
     /**
+     * 原本只有使用者手動編輯時才呼叫 findFoodByName()。
+     * 此處在初次顯示辨識結果時補查一次，並保留沒有營養資料的食材。
+     */
+    private fun hydrateFoodsFromDatabase() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val originalItems = parsedFoodItems.toList()
+                val allItems = originalItems.toMutableList()
+                val known = originalItems.map { normalizeFoodName(it.name) }.toMutableSet()
+                foodName.split("、")
+                    .map { removeConfidenceText(it.trim()) }
+                    .filter { it.isNotBlank() }
+                    .forEach { name ->
+                        if (known.add(normalizeFoodName(name))) {
+                            allItems.add(emptyFoodItem(name))
+                        }
+                    }
+
+                val enriched = withContext(Dispatchers.IO) {
+                    allItems.map { item ->
+                        val matched = foodLookupCandidates(item.name)
+                            .firstNotNullOfOrNull { candidate ->
+                                foodDatabaseHelper.findFoodByName(candidate)
+                            }
+                        val grams = item.estimatedGrams
+                        when {
+                            matched != null && grams != null && grams > 0.0 -> {
+                                // 不論原本是否有部分數值，都以 Food 資料庫重算與轉中文。
+                                matched.toResultFoodItem(grams, item.confidence)
+                            }
+                            matched != null -> {
+                                // 沒重量仍轉中文；不虛構營養數據。
+                                item.copy(name = matched.displayName)
+                            }
+                            else -> {
+                                android.util.Log.w("FOOD_NUTRITION", "食物對應失敗：${item.name}")
+                                item
+                            }
+                        }
+                    }
+                }
+                if (!isAdded || _binding == null) return@launch
+                parsedFoodItems = mergeDuplicateFoodItems(enriched).toMutableList()
+                refreshResult()
+                requestCatMealSuggestion()
+            } catch (error: Exception) {
+                android.util.Log.e("FOOD_NUTRITION", "查詢或換算營養資料失敗", error)
+                if (!isAdded || _binding == null) return@launch
+                refreshResult()
+            }
+        }
+    }
+
+    private fun normalizeFoodName(name: String): String = name
+        .trim()
+        .replace(Regex("\\s+"), "")
+        .lowercase(Locale.TAIWAN)
+
+    /** 常見 Roboflow 英文類別名稱；不確定的名稱仍保留原文。 */
+    private fun foodLookupCandidates(name: String): List<String> {
+        val clean = name.trim()
+        val translations = when (clean.lowercase(Locale.US)) {
+            "fried egg" -> listOf("荷包蛋", "煎蛋", "雞蛋")
+            "dried tofu" -> listOf("豆干", "豆乾", "五香豆干")
+            "braised chicken legs", "braised chicken leg" -> listOf("滷雞腿", "雞腿", "滷雞腿肉")
+            "spinach" -> listOf("菠菜", "熟菠菜")
+            "rice" -> listOf("白飯", "白米飯", "米飯")
+            "minced pork" -> listOf("絞肉", "豬絞肉", "滷肉")
+            else -> emptyList()
+        }
+        return (listOf(clean) + translations).distinct()
+    }
+
+    /**
      * 辨識完成後自動讓小貓整合今日先前飲食與本次餐點。
-     * 此時本餐還沒存入歷史，因此交由建議管理器另外相加，
-     * 可避免同一餐被算兩次。
+     * 此時本餐還沒存入歷史，因此交由建議管理器另外相加。
      */
     private fun requestCatMealSuggestion() {
         val calculatedCalories =
@@ -152,6 +236,8 @@ class ResultFragment : Fragment() {
             if (calculatedCalories > 0.0) {
                 calculatedCalories
                     .roundToInt()
+            } else if (hasManualEdits) {
+                0
             } else {
                 kcal
             }
@@ -236,6 +322,270 @@ class ResultFragment : Fragment() {
         }
     }
 
+    private fun refreshResult() {
+        showNutritionSummary(parsedFoodItems)
+        showFoodList(parsedFoodItems)
+        showMicronutrients(parsedFoodItems)
+        showAdvice(parsedFoodItems)
+    }
+
+    private fun showEditFoodDialog(index: Int?) {
+        val currentItem = index?.let { parsedFoodItems.getOrNull(it) }
+        val content = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(24), dpToPx(8), dpToPx(24), 0)
+        }
+
+        val nameInput = EditText(requireContext()).apply {
+            hint = "食物名稱（須與資料庫相符）"
+            setText(currentItem?.name.orEmpty())
+            setSelectAllOnFocus(true)
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+
+        val gramsInput = EditText(requireContext()).apply {
+            hint = "份量（克）"
+            setText(
+                currentItem?.estimatedGrams
+                    ?.let { formatSmartNumber(it) }
+                    ?: "100"
+            )
+            setSelectAllOnFocus(true)
+            inputType =
+                InputType.TYPE_CLASS_NUMBER or
+                        InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+
+        content.addView(nameInput)
+        content.addView(gramsInput)
+
+        val builder = AlertDialog.Builder(requireContext())
+            .setTitle(if (index == null) "新增食物" else "修改辨識結果")
+            .setMessage("修改份量後會依資料庫每 100 克營養資料自動重新計算。")
+            .setView(content)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("套用", null)
+
+        if (index != null) {
+            builder.setNeutralButton("刪除") { _, _ ->
+                if (index in parsedFoodItems.indices) {
+                    parsedFoodItems.removeAt(index)
+                    onFoodItemsEdited()
+                }
+            }
+        }
+
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener {
+                    val enteredName = nameInput.text.toString().trim()
+                    val enteredGrams = gramsInput.text.toString()
+                        .replace(',', '.')
+                        .toDoubleOrNull()
+
+                    when {
+                        enteredName.isBlank() -> {
+                            nameInput.error = "請輸入食物名稱"
+                        }
+
+                        enteredGrams == null ||
+                                enteredGrams <= 0.0 ||
+                                enteredGrams > 5000.0 -> {
+                            gramsInput.error = "請輸入 0～5000 克之間的正確份量"
+                        }
+
+                        else -> {
+                            val positiveButton =
+                                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                            positiveButton.isEnabled = false
+
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                val food = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        foodLookupCandidates(enteredName)
+                                            .firstNotNullOfOrNull { candidate ->
+                                                foodDatabaseHelper.findFoodByName(candidate)
+                                            }
+                                    }.getOrNull()
+                                }
+
+                                if (!isAdded || _binding == null) {
+                                    dialog.dismiss()
+                                    return@launch
+                                }
+
+                                val updatedItem = when {
+                                    food != null -> {
+                                        food.toResultFoodItem(
+                                            grams = enteredGrams,
+                                            confidence = currentItem?.confidence ?: 0.0
+                                        )
+                                    }
+
+                                    currentItem != null &&
+                                            enteredName.equals(currentItem.name, ignoreCase = true) &&
+                                            currentItem.estimatedGrams != null &&
+                                            currentItem.estimatedGrams > 0.0 -> {
+                                        currentItem.scaleToGrams(enteredGrams)
+                                    }
+
+                                    else -> null
+                                }
+
+                                if (updatedItem == null) {
+                                    nameInput.error = "資料庫找不到這項食物，請確認名稱"
+                                    positiveButton.isEnabled = true
+                                    return@launch
+                                }
+
+                                if (index == null) {
+                                    parsedFoodItems.add(updatedItem)
+                                } else if (index in parsedFoodItems.indices) {
+                                    parsedFoodItems[index] = updatedItem
+                                }
+
+                                onFoodItemsEdited()
+                                dialog.dismiss()
+                            }
+                        }
+                    }
+                }
+        }
+        dialog.show()
+    }
+
+    private fun onFoodItemsEdited() {
+        hasManualEdits = true
+        foodName = parsedFoodItems.joinToString("、") { it.name }
+        nutritionText = buildNutritionTextFromItems(parsedFoodItems)
+
+        aiAdvice = ""
+        binding.cardAiAdvice.visibility = View.GONE
+        binding.txtAiAdvice.text = "AI 建議會顯示在這裡。"
+
+        refreshResult()
+        requestCatMealSuggestion()
+        showToast("已重新計算熱量與營養素")
+    }
+
+    private fun FoodNutrition.toResultFoodItem(
+        grams: Double,
+        confidence: Double
+    ): ResultFoodItem {
+        val ratio = grams / 100.0
+        fun scaled(value: Double?): Double? = value?.times(ratio)
+
+        return ResultFoodItem(
+            name = displayName,
+            confidence = confidence,
+            estimatedGrams = grams,
+            calories = scaled(caloriesKcal),
+            protein = scaled(proteinG),
+            fat = scaled(fatG),
+            carbs = scaled(carbsG),
+            fiber = scaled(fiberG),
+            vitaminA = scaled(vitaminAUgRe),
+            vitaminD = scaled(vitaminDUg),
+            vitaminE = scaled(vitaminEMg),
+            vitaminK1 = scaled(vitaminK1Ug),
+            vitaminC = scaled(vitaminCMg),
+            vitaminB1 = scaled(vitaminB1Mg),
+            vitaminB2 = scaled(vitaminB2Mg),
+            niacin = scaled(niacinMg),
+            vitaminB6 = scaled(vitaminB6Mg),
+            vitaminB12 = scaled(vitaminB12Ug),
+            sodium = scaled(sodiumMg),
+            potassium = scaled(potassiumMg)
+        )
+    }
+
+    private fun ResultFoodItem.scaleToGrams(grams: Double): ResultFoodItem {
+        val oldGrams = estimatedGrams ?: return copy(estimatedGrams = grams)
+        val ratio = grams / oldGrams
+        fun scaled(value: Double?): Double? = value?.times(ratio)
+
+        return copy(
+            estimatedGrams = grams,
+            calories = scaled(calories),
+            protein = scaled(protein),
+            fat = scaled(fat),
+            carbs = scaled(carbs),
+            fiber = scaled(fiber),
+            vitaminA = scaled(vitaminA),
+            vitaminD = scaled(vitaminD),
+            vitaminE = scaled(vitaminE),
+            vitaminK1 = scaled(vitaminK1),
+            vitaminC = scaled(vitaminC),
+            vitaminB1 = scaled(vitaminB1),
+            vitaminB2 = scaled(vitaminB2),
+            niacin = scaled(niacin),
+            vitaminB6 = scaled(vitaminB6),
+            vitaminB12 = scaled(vitaminB12),
+            sodium = scaled(sodium),
+            potassium = scaled(potassium)
+        )
+    }
+
+    private fun emptyFoodItem(name: String) =
+        ResultFoodItem(
+            name = name,
+            confidence = 0.0,
+            estimatedGrams = null,
+            calories = null,
+            protein = null,
+            fat = null,
+            carbs = null,
+            fiber = null,
+            vitaminA = null,
+            vitaminD = null,
+            vitaminE = null,
+            vitaminK1 = null,
+            vitaminC = null,
+            vitaminB1 = null,
+            vitaminB2 = null,
+            niacin = null,
+            vitaminB6 = null,
+            vitaminB12 = null,
+            sodium = null,
+            potassium = null
+        )
+
+    private fun buildNutritionTextFromItems(
+        foodItems: List<ResultFoodItem>
+    ): String {
+        if (foodItems.isEmpty()) return "沒有辨識到食材"
+
+        fun nutrientLine(label: String, value: Double?, unit: String): String =
+            "$label：${value?.let { "${formatSmartNumber(it)} $unit" } ?: "無資料"}"
+
+        return buildString {
+            appendLine("各食材營養資料：")
+            foodItems.forEachIndexed { index, item ->
+                appendLine()
+                appendLine("${index + 1}. ${item.name}")
+                appendLine("推估份量：${item.estimatedGrams?.let { "${formatSmartNumber(it)}克" } ?: "未估算"}")
+                appendLine(nutrientLine("熱量", item.calories, "kcal"))
+                appendLine(nutrientLine("蛋白質", item.protein, "g"))
+                appendLine(nutrientLine("脂肪", item.fat, "g"))
+                appendLine(nutrientLine("碳水", item.carbs, "g"))
+                appendLine(nutrientLine("膳食纖維", item.fiber, "g"))
+                appendLine(nutrientLine("維生素 A", item.vitaminA, "μg RE"))
+                appendLine(nutrientLine("維生素 D", item.vitaminD, "μg"))
+                appendLine(nutrientLine("維生素 E", item.vitaminE, "mg"))
+                appendLine(nutrientLine("維生素 K1", item.vitaminK1, "μg"))
+                appendLine(nutrientLine("維生素 C", item.vitaminC, "mg"))
+                appendLine(nutrientLine("維生素 B1", item.vitaminB1, "mg"))
+                appendLine(nutrientLine("維生素 B2", item.vitaminB2, "mg"))
+                appendLine(nutrientLine("菸鹼素", item.niacin, "mg NE"))
+                appendLine(nutrientLine("維生素 B6", item.vitaminB6, "mg"))
+                appendLine(nutrientLine("維生素 B12", item.vitaminB12, "μg"))
+                appendLine(nutrientLine("鈉", item.sodium, "mg"))
+                appendLine(nutrientLine("鉀", item.potassium, "mg"))
+            }
+        }.trim()
+    }
+
     private fun showNutritionSummary(
         foodItems: List<ResultFoodItem>
     ) {
@@ -247,39 +597,37 @@ class ResultFragment : Fragment() {
         val totalCalories =
             if (calculatedCalories > 0.0) {
                 calculatedCalories
+            } else if (hasManualEdits) {
+                0.0
             } else {
                 kcal.toDouble()
             }
 
-        binding.txtTotalCalories.text =
+        val hasCalorieData = foodItems.isNotEmpty() &&
+                foodItems.all { it.calories != null }
+        binding.txtTotalCalories.text = if (hasCalorieData) {
             "${formatWholeNumber(totalCalories)} kcal"
+        } else {
+            "待確認"
+        }
 
-        binding.txtTotalCarbs.text =
-            "${
-                formatNumber(
-                    foodItems.sumOf {
-                        it.carbs ?: 0.0
-                    }
-                )
-            } g"
+        binding.txtTotalCarbs.text = if (foodItems.isNotEmpty() && foodItems.all { it.carbs != null }) {
+            "${formatNumber(foodItems.sumOf { it.carbs ?: 0.0 })} g"
+        } else {
+            "待確認"
+        }
 
-        binding.txtTotalProtein.text =
-            "${
-                formatNumber(
-                    foodItems.sumOf {
-                        it.protein ?: 0.0
-                    }
-                )
-            } g"
+        binding.txtTotalProtein.text = if (foodItems.isNotEmpty() && foodItems.all { it.protein != null }) {
+            "${formatNumber(foodItems.sumOf { it.protein ?: 0.0 })} g"
+        } else {
+            "待確認"
+        }
 
-        binding.txtTotalFat.text =
-            "${
-                formatNumber(
-                    foodItems.sumOf {
-                        it.fat ?: 0.0
-                    }
-                )
-            } g"
+        binding.txtTotalFat.text = if (foodItems.isNotEmpty() && foodItems.all { it.fat != null }) {
+            "${formatNumber(foodItems.sumOf { it.fat ?: 0.0 })} g"
+        } else {
+            "待確認"
+        }
     }
 
     private fun showFoodList(
@@ -289,11 +637,11 @@ class ResultFragment : Fragment() {
             .removeAllViews()
 
         if (foodItems.isNotEmpty()) {
-            foodItems.forEach { item ->
+            foodItems.forEachIndexed { index, item ->
                 addFoodRow(
+                    index = index,
                     name = item.name,
-                    calories =
-                        item.calories ?: 0.0,
+                    calories = item.calories,
                     estimatedGrams =
                         item.estimatedGrams
                 )
@@ -302,34 +650,13 @@ class ResultFragment : Fragment() {
             return
         }
 
-        val names =
-            foodName
-                .split("、")
-                .map {
-                    removeConfidenceText(
-                        it.trim()
-                    )
-                }
-                .filter {
-                    it.isNotBlank()
-                }
-
-        if (names.isEmpty()) {
-            addEmptyFoodMessage()
-        } else {
-            names.forEach { name ->
-                addFoodRow(
-                    name = name,
-                    calories = 0.0,
-                    estimatedGrams = null
-                )
-            }
-        }
+        addEmptyFoodMessage()
     }
 
     private fun addFoodRow(
+        index: Int,
         name: String,
-        calories: Double,
+        calories: Double?,
         estimatedGrams: Double?
     ) {
         val row =
@@ -392,8 +719,11 @@ class ResultFragment : Fragment() {
                         estimatedGrams
                     )
 
-                text =
+                text = if (calories == null) {
+                    "熱量待確認 / $portionText"
+                } else {
                     "${formatWholeNumber(calories)} kcal / $portionText"
+                }
 
                 textSize = 14f
                 gravity = Gravity.END
@@ -405,6 +735,15 @@ class ResultFragment : Fragment() {
 
         row.addView(nameText)
         row.addView(calorieText)
+
+        row.isClickable = true
+        row.isFocusable = true
+        row.setBackgroundResource(
+            android.R.drawable.list_selector_background
+        )
+        row.setOnClickListener {
+            showEditFoodDialog(index)
+        }
 
         binding.foodListContainer
             .addView(row)
@@ -563,8 +902,12 @@ class ResultFragment : Fragment() {
                     "建議：已完成辨識，但部分食材尚未取得營養資料。"
                 }
 
+                foodItems.none { it.calories != null || it.protein != null || it.carbs != null || it.fat != null } -> {
+                    "建議：辨識成功，但目前沒有可計算的份量與營養資料。請點選食材填寫重量與確認名稱。"
+                }
+
                 !hasMicronutrients -> {
-                    "建議：已取得基本營養資料，但維生素與礦物質欄位目前為空值。"
+                    "建議：部分營養資料已取得，維生素與礦物質可能仍缺少數值。"
                 }
 
                 else -> {
@@ -575,6 +918,11 @@ class ResultFragment : Fragment() {
     }
 
     private fun setupButtons() {
+        binding.btnAddFood
+            .setOnClickListener {
+                showEditFoodDialog(null)
+            }
+
         binding.btnAnalyzeMeal
             .setOnClickListener {
                 analyzeMealWithAi()
@@ -808,6 +1156,10 @@ ${formatWholeNumber(currentMealCalories)} 大卡
     }
 
     private fun saveToHistory() {
+        if (parsedFoodItems.isEmpty() || parsedFoodItems.any { it.calories == null }) {
+            showToast("有食材尚未計算熱量，請點選該食材確認名稱及重量後再儲存")
+            return
+        }
         viewLifecycleOwner.lifecycleScope
             .launch {
                 try {
@@ -819,6 +1171,8 @@ ${formatWholeNumber(currentMealCalories)} 大卡
                     val savedKcal =
                         if (calculatedCalories > 0.0) {
                             calculatedCalories.roundToInt()
+                        } else if (hasManualEdits) {
+                            0
                         } else {
                             kcal
                         }
@@ -884,7 +1238,7 @@ ${formatWholeNumber(currentMealCalories)} 大卡
                         sodiumMg = savedSodiumMg,
                         potassiumMg = savedPotassiumMg,
                         nutritionRecorded =
-                            parsedFoodItems.isNotEmpty()
+                            parsedFoodItems.any { it.calories != null || it.carbs != null || it.protein != null || it.fat != null }
                     )
 
                     showToast(
@@ -925,6 +1279,9 @@ ${formatWholeNumber(currentMealCalories)} 大卡
             }
 
         binding.btnAnalyzeMeal.isEnabled =
+            !loading
+
+        binding.btnAddFood.isEnabled =
             !loading
 
         binding.btnSave.isEnabled =

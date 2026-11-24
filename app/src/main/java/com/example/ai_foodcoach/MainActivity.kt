@@ -1,3 +1,4 @@
+
 package com.example.ai_foodcoach
 
 import android.os.Bundle
@@ -9,6 +10,8 @@ import com.example.ai_foodcoach.assistant.AiQuickSuggestionManager
 import com.example.ai_foodcoach.assistant.FloatingAiAssistantController
 import com.example.ai_foodcoach.assistant.MealSuggestionInput
 import com.example.ai_foodcoach.databinding.ActivityMainBinding
+import com.example.ai_foodcoach.health.HealthOnboardingDialog
+import com.example.ai_foodcoach.health.HealthRepository
 import com.example.ai_foodcoach.ui.CameraFragment
 import com.example.ai_foodcoach.ui.CoachFragment
 import com.example.ai_foodcoach.ui.HistoryFragment
@@ -26,6 +29,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var floatingAiAssistant:
             FloatingAiAssistantController
+
+    // 新增：健康資料庫
+    private lateinit var healthRepository:
+            HealthRepository
 
     private val fragmentLifecycleCallbacks =
         object :
@@ -61,6 +68,10 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(binding.root)
 
+        // 新增：初始化健康資料庫
+        healthRepository =
+            HealthRepository(applicationContext)
+
         setupToolbar()
 
         setupFloatingAiAssistant(
@@ -88,6 +99,52 @@ class MainActivity : AppCompatActivity() {
             .setNavigationItemSelectedListener(
                 navListener
             )
+
+        // 新增：第一次開啟時詢問三高
+        if (savedInstanceState == null) {
+            binding.root.post {
+                checkHealthOnboarding()
+            }
+        }
+    }
+
+    /**
+     * 新增功能：
+     * 檢查是否已經填寫健康問卷。
+     *
+     * 已填寫：不再顯示。
+     * 未填寫：跳出三高詢問畫面。
+     */
+    private fun checkHealthOnboarding() {
+
+        if (isFinishing || isDestroyed) {
+            return
+        }
+
+        if (
+            healthRepository.isOnboardingCompleted()
+        ) {
+            return
+        }
+
+        // 避免同時顯示重複的對話框
+        val existingDialog =
+            supportFragmentManager.findFragmentByTag(
+                HealthOnboardingDialog.TAG
+            )
+
+        if (existingDialog != null) {
+            return
+        }
+
+        if (supportFragmentManager.isStateSaved) {
+            return
+        }
+
+        HealthOnboardingDialog().show(
+            supportFragmentManager,
+            HealthOnboardingDialog.TAG
+        )
     }
 
     private fun setupToolbar() {
@@ -405,6 +462,10 @@ class MainActivity : AppCompatActivity() {
             ::floatingAiAssistant.isInitialized
         ) {
             floatingAiAssistant.dispose()
+        }
+
+        if (::healthRepository.isInitialized) {
+            healthRepository.close()
         }
 
         super.onDestroy()

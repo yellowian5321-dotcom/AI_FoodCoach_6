@@ -1,17 +1,21 @@
-<?xml version="1.0" encoding="utf-8"?>
 
 <FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0F1016">
+    android:background="#0C0E18">
+
+    <!-- ====================================== -->
+    <!-- 建立健身檔案畫面 -->
+    <!-- ====================================== -->
 
     <ScrollView
         android:id="@+id/layoutSetup"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:fillViewport="true">
+        android:fillViewport="true"
+        android:clipToPadding="false">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -19,138 +23,380 @@
             android:orientation="vertical"
             android:padding="18dp">
 
-            <TextView
+            <!-- 標題 -->
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="AI 健身教練"
-                android:textColor="#FFFFFF"
-                android:textSize="22sp"
-                android:textStyle="bold" />
+                android:orientation="vertical"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp">
 
-            <TextView
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="AI 健身教練"
+                    android:textSize="25sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="建立專屬健身檔案"
+                    android:textSize="15sp"
+                    android:textColor="#C4B5FD" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="填寫基本資料，讓 AI 根據你的健康狀況提供飲食與運動建議"
+                    android:textSize="13sp"
+                    android:textColor="#A6B0C3" />
+
+            </LinearLayout>
+
+            <!-- ================================== -->
+            <!-- 卡片一：基本身體資料 -->
+            <!-- ================================== -->
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:text="建立健康檔案"
-                android:textColor="#FFFFFF"
-                android:textSize="18sp"
-                android:textStyle="bold" />
+                android:background="@drawable/bg_coach_card"
+                android:orientation="vertical"
+                android:padding="18dp">
 
-            <Spinner
-                android:id="@+id/spGender"
-                android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:layout_marginTop="12dp"
-                android:backgroundTint="#BFAEF5" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="基本資料"
+                    android:textSize="20sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFFFFF" />
 
-            <EditText
-                android:id="@+id/etAge"
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:text="先填寫目前的身體數據"
+                    android:textSize="12sp"
+                    android:textColor="#A6B0C3" />
+
+                <!-- 性別 -->
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="22dp"
+                    android:text="性別"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
+
+                <Spinner
+                    android:id="@+id/spGender"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:popupBackground="@drawable/bg_spinner_popup_dark"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp" />
+
+                <!-- 年齡 -->
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:text="年齡"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
+
+                <EditText
+                    android:id="@+id/etAge"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:hint="例如 20"
+                    android:inputType="number"
+                    android:singleLine="true"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#8893A9"
+                    android:textSize="16sp" />
+
+                <!-- 身高 -->
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:text="身高（公分）"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
+
+                <EditText
+                    android:id="@+id/etHeight"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:hint="例如 168"
+                    android:inputType="number"
+                    android:singleLine="true"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#8893A9"
+                    android:textSize="16sp" />
+
+                <!-- 目前體重 -->
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:text="目前體重（公斤）"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
+
+                <EditText
+                    android:id="@+id/etWeight"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:hint="例如 51.0"
+                    android:inputType="numberDecimal"
+                    android:singleLine="true"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#8893A9"
+                    android:textSize="16sp" />
+
+                <!-- 目前體脂 -->
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:text="目前體脂（%）"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
+
+                <EditText
+                    android:id="@+id/etBodyFat"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:hint="例如 18.5"
+                    android:inputType="numberDecimal"
+                    android:singleLine="true"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#8893A9"
+                    android:textSize="16sp" />
+
+            </LinearLayout>
+
+            <!-- ================================== -->
+            <!-- 卡片二：健身目標 -->
+            <!-- ================================== -->
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#BFAEF5"
-                android:hint="年齡"
-                android:inputType="number"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#777A8A" />
+                android:layout_marginTop="18dp"
+                android:background="@drawable/bg_coach_card"
+                android:orientation="vertical"
+                android:padding="18dp">
 
-            <EditText
-                android:id="@+id/etHeight"
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="健身目標"
+                    android:textSize="20sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:text="設定你想達成的體態"
+                    android:textSize="12sp"
+                    android:textColor="#A6B0C3" />
+
+                <!-- 主要目標 -->
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="22dp"
+                    android:text="主要目標"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
+
+                <Spinner
+                    android:id="@+id/spGoal"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:popupBackground="@drawable/bg_spinner_popup_dark"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp" />
+
+                <!-- 目標體重 -->
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:text="目標體重（公斤）"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
+
+                <EditText
+                    android:id="@+id/etTargetWeight"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:hint="例如 48.0"
+                    android:inputType="numberDecimal"
+                    android:singleLine="true"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#8893A9"
+                    android:textSize="16sp" />
+
+                <!-- 目標體脂 -->
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:text="目標體脂（%）"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
+
+                <EditText
+                    android:id="@+id/etTargetBodyFat"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:hint="例如 15.0"
+                    android:inputType="numberDecimal"
+                    android:singleLine="true"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#8893A9"
+                    android:textSize="16sp" />
+
+            </LinearLayout>
+
+            <!-- ================================== -->
+            <!-- 卡片三：計畫時間 -->
+            <!-- ================================== -->
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#BFAEF5"
-                android:hint="身高（公分）"
-                android:inputType="number"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#777A8A" />
+                android:layout_marginTop="18dp"
+                android:background="@drawable/bg_coach_card"
+                android:orientation="vertical"
+                android:padding="18dp">
 
-            <EditText
-                android:id="@+id/etWeight"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#BFAEF5"
-                android:hint="目前體重（公斤）"
-                android:inputType="numberDecimal"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#777A8A" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="時間規劃"
+                    android:textSize="20sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFFFFF" />
 
-            <EditText
-                android:id="@+id/etBodyFat"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#BFAEF5"
-                android:hint="目前體脂（%）"
-                android:inputType="numberDecimal"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#777A8A" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:text="選擇健身計畫週期"
+                    android:textSize="12sp"
+                    android:textColor="#A6B0C3" />
 
-            <Spinner
-                android:id="@+id/spGoal"
-                android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:layout_marginTop="12dp"
-                android:backgroundTint="#BFAEF5" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="22dp"
+                    android:text="計畫週期"
+                    android:textSize="14sp"
+                    android:textColor="#CDD5E5" />
 
-            <EditText
-                android:id="@+id/etTargetWeight"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#BFAEF5"
-                android:hint="目標體重（公斤）"
-                android:inputType="numberDecimal"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#777A8A" />
+                <Spinner
+                    android:id="@+id/spWeeks"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_coach_input"
+                    android:popupBackground="@drawable/bg_spinner_popup_dark"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp" />
 
-            <EditText
-                android:id="@+id/etTargetBodyFat"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#BFAEF5"
-                android:hint="目標體脂（%）"
-                android:inputType="numberDecimal"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#777A8A" />
+            </LinearLayout>
 
-            <Spinner
-                android:id="@+id/spWeeks"
-                android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:layout_marginTop="12dp"
-                android:backgroundTint="#BFAEF5" />
+            <!-- 建立計畫按鈕 -->
 
-            <com.google.android.material.button.MaterialButton
+            <Button
                 android:id="@+id/btnCreatePlan"
                 android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:layout_marginTop="16dp"
-                android:background="@drawable/bg_gradient_button"
+                android:layout_height="56dp"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="36dp"
+                android:background="@drawable/bg_button_purple"
+                android:backgroundTint="@null"
                 android:text="建立第一週計畫"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                app:cornerRadius="16dp" />
+                android:textSize="17sp"
+                android:textStyle="bold" />
 
         </LinearLayout>
 
     </ScrollView>
 
+    <!-- ====================================== -->
+    <!-- AI 聊天畫面 -->
+    <!-- 不可刪除：Kotlin 需要這些 ID -->
+    <!-- ====================================== -->
+
     <LinearLayout
         android:id="@+id/layoutCoach"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="#0C0E18"
         android:orientation="vertical"
         android:padding="14dp"
         android:visibility="gone">
 
+        <!-- 聊天標題與歷史功能 -->
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -162,19 +408,20 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="AI 健身教練"
-                    android:textColor="#FFFFFF"
-                    android:textSize="21sp"
-                    android:textStyle="bold" />
+                    android:textSize="22sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFFFFF" />
 
                 <TextView
                     android:id="@+id/txtSessionTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="新對話"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="新對話"
-                    android:textColor="#A9AABD"
-                    android:textSize="13sp" />
+                    android:textSize="13sp"
+                    android:textColor="#A6B0C3" />
 
             </LinearLayout>
 
@@ -186,7 +433,7 @@
                 android:minWidth="0dp"
                 android:text="歷史"
                 android:textAllCaps="false"
-                android:textColor="#C8B9FF" />
+                android:textColor="#C4B5FD" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnNewChat"
@@ -197,24 +444,28 @@
                 android:text="＋ 新對話"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                app:backgroundTint="#5D46C7"
-                app:cornerRadius="14dp" />
+                app:backgroundTint="#7051D8"
+                app:cornerRadius="16dp" />
 
         </LinearLayout>
+
+        <!-- 健身狀態 -->
 
         <TextView
             android:id="@+id/txtCoachStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:maxLines="3"
-            android:textColor="#B9B9C9"
-            android:textSize="12sp" />
+            android:layout_marginTop="12dp"
+            android:textColor="#B8BDD0"
+            android:textSize="12sp"
+            android:maxLines="3" />
+
+        <!-- 聊天紀錄 -->
 
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="10dp"
             android:layout_weight="1">
 
             <androidx.recyclerview.widget.RecyclerView
@@ -222,8 +473,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp" />
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp" />
 
             <TextView
                 android:id="@+id/txtEmptyChat"
@@ -232,26 +483,31 @@
                 android:layout_gravity="center"
                 android:gravity="center"
                 android:padding="24dp"
-                android:text="開始詢問飲食、運動或健身問題&#10;AI 教練會保留這場對話"
-                android:textColor="#777A8A"
+                android:text="開始詢問飲食、運動或三高健康問題&#10;AI 教練會保留這場對話"
+                android:textColor="#8893A9"
                 android:textSize="15sp" />
 
         </FrameLayout>
 
+        <!-- AI 載入中 -->
+
         <ProgressBar
             android:id="@+id/progressLoading"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="6dp"
-            android:visibility="gone" />
+            android:layout_marginBottom="8dp"
+            android:visibility="gone"
+            android:indeterminateTint="#B5A0FF" />
+
+        <!-- 聊天輸入框 -->
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:cardBackgroundColor="#1A1C24"
-            app:cardCornerRadius="16dp"
-            app:strokeColor="#2A2D3A"
+            app:cardBackgroundColor="#1B2030"
+            app:cardCornerRadius="18dp"
+            app:strokeColor="#343C57"
             app:strokeWidth="1dp">
 
             <EditText
@@ -260,36 +516,43 @@
                 android:layout_height="wrap_content"
                 android:background="@android:color/transparent"
                 android:gravity="top|start"
-                android:hint="輸入飲食、運動或健身問題"
+                android:hint="輸入飲食、運動或健康問題"
                 android:inputType="textCapSentences|textMultiLine"
                 android:maxLines="4"
-                android:minHeight="54dp"
-                android:padding="14dp"
+                android:minHeight="56dp"
+                android:padding="16dp"
                 android:textColor="#FFFFFF"
-                android:textColorHint="#777A8A"
+                android:textColorHint="#8893A9"
                 android:textSize="15sp" />
 
         </com.google.android.material.card.MaterialCardView>
 
-        <com.google.android.material.button.MaterialButton
+        <!-- 發送問題 -->
+
+        <Button
             android:id="@+id/btnAskCoach"
             android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_gradient_button"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_button_purple"
+            android:backgroundTint="@null"
             android:text="傳送給 AI 教練"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
-            app:cornerRadius="16dp" />
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <!-- 重新設定 -->
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnResetCoach"
             style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="44dp"
+            android:layout_marginTop="4dp"
             android:text="重新設定健康資料"
             android:textAllCaps="false"
-            android:textColor="#A9AABD" />
+            android:textColor="#A6B0C3" />
 
     </LinearLayout>
 

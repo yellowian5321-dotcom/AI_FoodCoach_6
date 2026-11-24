@@ -315,11 +315,7 @@ class WorkoutHistoryFragment : Fragment() {
             )
 
         binding.btnSelectDate.text =
-            if (isToday) {
-                "今天・$dateText"
-            } else {
-                dateText
-            }
+            dateText
 
         binding.btnToday.isEnabled =
             !isToday

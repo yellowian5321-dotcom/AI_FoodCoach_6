@@ -1,20 +1,24 @@
-<?xml version="1.0" encoding="utf-8"?>
 
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 網路權限：Firebase、Gemini、Roboflow -->
+    <uses-permission
+        android:name="android.permission.INTERNET" />
 
     <!-- 相機權限 -->
     <uses-permission
         android:name="android.permission.CAMERA" />
 
-    <!-- Roboflow API 網路權限 -->
-    <uses-permission
-        android:name="android.permission.INTERNET" />
+    <!-- 允許沒有相機的裝置安裝 -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <!-- Health Connect：讀取步數 -->
     <uses-permission
         android:name="android.permission.health.READ_STEPS" />
 
-    <!-- Health Connect：讀取燃燒總卡路里 -->
+    <!-- Health Connect：讀取總熱量消耗 -->
     <uses-permission
         android:name="android.permission.health.READ_TOTAL_CALORIES_BURNED" />
 
@@ -22,18 +26,14 @@
     <uses-permission
         android:name="android.permission.health.READ_EXERCISE" />
 
-    <!--
-        Android 13 以下，
-        用來檢查 Health Connect 是否有安裝
-    -->
+    <!-- Android 13 以下：檢查 Health Connect 是否安裝 -->
     <queries>
-
         <package
             android:name="com.google.android.apps.healthdata" />
-
     </queries>
 
     <application
+        android:name=".FoodCoachApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="AI FoodCoach"
@@ -41,27 +41,19 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AI_FoodCoach">
 
-        <!--
-            Health Connect 健康資料使用說明頁
-            Android 13 以下使用
-        -->
+        <!-- Health Connect 權限說明頁 -->
         <activity
             android:name=".PermissionsRationaleActivity"
             android:exported="true">
 
             <intent-filter>
-
                 <action
                     android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
-
             </intent-filter>
 
         </activity>
 
-        <!--
-            Android 14 以上：
-            健康資料權限使用說明入口
-        -->
+        <!-- Android 14 以上：健康資料權限使用說明 -->
         <activity-alias
             android:name=".ViewPermissionUsageActivity"
             android:exported="true"
@@ -69,31 +61,27 @@
             android:targetActivity=".PermissionsRationaleActivity">
 
             <intent-filter>
-
                 <action
                     android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
 
                 <category
                     android:name="android.intent.category.HEALTH_PERMISSIONS" />
-
             </intent-filter>
 
         </activity-alias>
 
-        <!-- App 主畫面 -->
+        <!-- APP 主畫面 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
 
             <intent-filter>
-
                 <action
                     android:name="android.intent.action.MAIN" />
 
                 <category
                     android:name="android.intent.category.LAUNCHER" />
-
             </intent-filter>
 
         </activity>

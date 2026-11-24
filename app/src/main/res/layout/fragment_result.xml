@@ -207,12 +207,31 @@
                     android:textSize="17sp"
                     android:textStyle="bold" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="點選食材可修改名稱或份量，營養數值會自動重算"
+                    android:textColor="#9FA8B8"
+                    android:textSize="12sp" />
+
                 <LinearLayout
                     android:id="@+id/foodListContainer"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:orientation="vertical" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAddFood"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="end"
+                    android:layout_marginTop="4dp"
+                    android:text="＋ 新增食物"
+                    android:textAllCaps="false"
+                    android:textColor="#7FCFA7" />
 
                 <TextView
                     android:id="@+id/txtAdvice"

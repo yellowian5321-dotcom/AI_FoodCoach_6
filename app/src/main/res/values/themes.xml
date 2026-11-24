@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.AI_FoodCoach" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <style
+        name="Theme.AI_FoodCoach"
+        parent="Theme.MaterialComponents.DayNight.NoActionBar">
+
         <item name="colorPrimary">#D9C9FF</item>
         <item name="colorPrimaryVariant">#BFA8FF</item>
         <item name="colorSecondary">#7CFFB2</item>
+
     </style>
 
 </resources>

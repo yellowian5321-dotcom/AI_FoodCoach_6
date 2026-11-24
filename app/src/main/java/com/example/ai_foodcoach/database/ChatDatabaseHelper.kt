@@ -1,3 +1,4 @@
+
 package com.example.ai_foodcoach.database
 
 import android.content.ContentValues
@@ -28,33 +29,53 @@ class ChatDatabaseHelper(
         copyBundledDatabaseIfNeeded()
     }
 
+    // ============================================
+    // 資料庫設定
+    // ============================================
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
     }
 
+    // 第一次建立資料庫
     override fun onCreate(db: SQLiteDatabase) {
         createRequiredTables(db)
+        ThreeHighsSchema.ensureTables(db)
     }
 
+    // 資料庫版本升級
     override fun onUpgrade(
         db: SQLiteDatabase,
         oldVersion: Int,
         newVersion: Int
     ) {
         createRequiredTables(db)
+        ThreeHighsSchema.ensureTables(db)
     }
 
+    // 每次開啟資料庫時，補上缺少的資料表
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
-        createRequiredTables(db)
+
+        if (!db.isReadOnly) {
+            createRequiredTables(db)
+            ThreeHighsSchema.ensureTables(db)
+        }
     }
 
+    // ============================================
+    // 使用者資料
+    // ============================================
+
     fun getOrCreateLocalUserId(): Long {
+
         val db = writableDatabase
+
         db.beginTransaction()
 
         try {
+
             db.rawQuery(
                 """
                 SELECT user_id
@@ -67,8 +88,11 @@ class ChatDatabaseHelper(
             ).use { cursor ->
 
                 if (cursor.moveToFirst()) {
+
                     val userId = cursor.getLong(0)
+
                     db.setTransactionSuccessful()
+
                     return userId
                 }
             }
@@ -95,6 +119,10 @@ class ChatDatabaseHelper(
         }
     }
 
+    // ============================================
+    // 建立新的 AI 聊天
+    // ============================================
+
     fun createSession(
         userId: Long,
         title: String = DEFAULT_TITLE
@@ -104,7 +132,10 @@ class ChatDatabaseHelper(
 
         val values = ContentValues().apply {
             put("user_id", userId)
-            put("title", title.ifBlank { DEFAULT_TITLE })
+            put(
+                "title",
+                title.ifBlank { DEFAULT_TITLE }
+            )
             put("created_at", now)
             put("updated_at", now)
         }
@@ -115,6 +146,10 @@ class ChatDatabaseHelper(
             values
         )
     }
+
+    // ============================================
+    // 取得最新聊天
+    // ============================================
 
     fun getLatestSessionId(
         userId: Long
@@ -139,6 +174,10 @@ class ChatDatabaseHelper(
         }
     }
 
+    // ============================================
+    // 檢查聊天是否屬於使用者
+    // ============================================
+
     fun sessionBelongsToUser(
         sessionId: Long,
         userId: Long
@@ -148,7 +187,8 @@ class ChatDatabaseHelper(
             """
             SELECT 1
             FROM ai_chat_sessions
-            WHERE session_id = ? AND user_id = ?
+            WHERE session_id = ?
+              AND user_id = ?
             LIMIT 1
             """.trimIndent(),
             arrayOf(
@@ -160,6 +200,10 @@ class ChatDatabaseHelper(
             return cursor.moveToFirst()
         }
     }
+
+    // ============================================
+    // 取得聊天標題
+    // ============================================
 
     fun getSessionTitle(
         sessionId: Long
@@ -176,21 +220,26 @@ class ChatDatabaseHelper(
         ).use { cursor ->
 
             return if (cursor.moveToFirst()) {
+
                 cursor.getString(0)
                     .orEmpty()
                     .ifBlank { DEFAULT_TITLE }
+
             } else {
                 DEFAULT_TITLE
             }
         }
     }
 
+    // ============================================
+    // 取得聊天列表
+    // ============================================
+
     fun getSessions(
         userId: Long
     ): List<ChatSession> {
 
-        val sessions =
-            mutableListOf<ChatSession>()
+        val sessions = mutableListOf<ChatSession>()
 
         readableDatabase.rawQuery(
             """
@@ -217,7 +266,9 @@ class ChatDatabaseHelper(
                 ) AS last_message
             FROM ai_chat_sessions s
             WHERE s.user_id = ?
-            ORDER BY s.updated_at DESC, s.session_id DESC
+            ORDER BY
+                s.updated_at DESC,
+                s.session_id DESC
             """.trimIndent(),
             arrayOf(userId.toString())
         ).use { cursor ->
@@ -232,12 +283,15 @@ class ChatDatabaseHelper(
         return sessions
     }
 
+    // ============================================
+    // 取得完整聊天訊息
+    // ============================================
+
     fun getMessages(
         sessionId: Long
     ): List<ChatMessage> {
 
-        val messages =
-            mutableListOf<ChatMessage>()
+        val messages = mutableListOf<ChatMessage>()
 
         readableDatabase.rawQuery(
             """
@@ -264,17 +318,19 @@ class ChatDatabaseHelper(
         return messages
     }
 
+    // ============================================
+    // 取得指定訊息之前的聊天內容
+    // ============================================
+
     fun getMessagesBefore(
         sessionId: Long,
         beforeMessageId: Long,
         limit: Int
     ): List<ChatMessage> {
 
-        val safeLimit =
-            limit.coerceIn(1, 50)
+        val safeLimit = limit.coerceIn(1, 50)
 
-        val messages =
-            mutableListOf<ChatMessage>()
+        val messages = mutableListOf<ChatMessage>()
 
         readableDatabase.rawQuery(
             """
@@ -316,6 +372,10 @@ class ChatDatabaseHelper(
         return messages
     }
 
+    // ============================================
+    // 計算指定聊天訊息數量
+    // ============================================
+
     fun getMessageCount(
         sessionId: Long
     ): Int {
@@ -336,6 +396,10 @@ class ChatDatabaseHelper(
             }
         }
     }
+
+    // ============================================
+    // 計算使用者全部訊息數量
+    // ============================================
 
     fun getUserMessageCount(
         userId: Long
@@ -360,6 +424,10 @@ class ChatDatabaseHelper(
         }
     }
 
+    // ============================================
+    // 儲存 AI 聊天訊息
+    // ============================================
+
     fun insertMessage(
         sessionId: Long,
         role: String,
@@ -374,48 +442,43 @@ class ChatDatabaseHelper(
             "不支援的 AI 對話角色：$role"
         }
 
-        val cleanContent =
-            content.trim()
+        val cleanContent = content.trim()
 
         require(cleanContent.isNotBlank()) {
             "AI 對話內容不可為空白"
         }
 
-        val db =
-            writableDatabase
+        val db = writableDatabase
 
-        val now =
-            currentUnixSeconds()
+        val now = currentUnixSeconds()
 
         db.beginTransaction()
 
         try {
-            val messageValues =
-                ContentValues().apply {
-                    put("session_id", sessionId)
-                    put("role", role)
-                    put("content", cleanContent)
-                    put("created_at", now)
-                }
 
-            val messageId =
-                db.insertOrThrow(
-                    "ai_chat_messages",
-                    null,
-                    messageValues
+            val messageValues = ContentValues().apply {
+                put("session_id", sessionId)
+                put("role", role)
+                put("content", cleanContent)
+                put("created_at", now)
+            }
+
+            val messageId = db.insertOrThrow(
+                "ai_chat_messages",
+                null,
+                messageValues
+            )
+
+            // 第一則使用者訊息自動成為聊天標題
+            if (role == ChatMessage.ROLE_USER) {
+
+                val generatedTitle = createTitle(
+                    cleanContent
                 )
 
-            if (role == ChatMessage.ROLE_USER) {
-                val generatedTitle =
-                    createTitle(cleanContent)
-
-                val titleValues =
-                    ContentValues().apply {
-                        put(
-                            "title",
-                            generatedTitle
-                        )
-                    }
+                val titleValues = ContentValues().apply {
+                    put("title", generatedTitle)
+                }
 
                 db.update(
                     "ai_chat_sessions",
@@ -428,10 +491,10 @@ class ChatDatabaseHelper(
                 )
             }
 
-            val sessionValues =
-                ContentValues().apply {
-                    put("updated_at", now)
-                }
+            // 更新最後聊天時間
+            val sessionValues = ContentValues().apply {
+                put("updated_at", now)
+            }
 
             db.update(
                 "ai_chat_sessions",
@@ -449,17 +512,22 @@ class ChatDatabaseHelper(
         }
     }
 
+    // ============================================
+    // 刪除聊天
+    // ============================================
+
     fun deleteSession(
         sessionId: Long,
         userId: Long
     ): Boolean {
 
-        val db =
-            writableDatabase
+        val db = writableDatabase
 
         db.beginTransaction()
 
         try {
+
+            // 刪除聊天訊息
             db.delete(
                 "ai_chat_messages",
                 """
@@ -476,15 +544,15 @@ class ChatDatabaseHelper(
                 )
             )
 
-            val deleted =
-                db.delete(
-                    "ai_chat_sessions",
-                    "session_id = ? AND user_id = ?",
-                    arrayOf(
-                        sessionId.toString(),
-                        userId.toString()
-                    )
+            // 刪除聊天主紀錄
+            val deleted = db.delete(
+                "ai_chat_sessions",
+                "session_id = ? AND user_id = ?",
+                arrayOf(
+                    sessionId.toString(),
+                    userId.toString()
                 )
+            )
 
             db.setTransactionSuccessful()
 
@@ -494,6 +562,10 @@ class ChatDatabaseHelper(
             db.endTransaction()
         }
     }
+
+    // ============================================
+    // Cursor 轉換為聊天訊息
+    // ============================================
 
     private fun cursorToMessage(
         cursor: Cursor
@@ -507,6 +579,10 @@ class ChatDatabaseHelper(
             createdAt = cursor.getLong(4)
         )
     }
+
+    // ============================================
+    // Cursor 轉換為聊天列表資料
+    // ============================================
 
     private fun cursorToSession(
         cursor: Cursor
@@ -523,26 +599,35 @@ class ChatDatabaseHelper(
         )
     }
 
+    // ============================================
+    // 自動產生聊天標題
+    // ============================================
+
     private fun createTitle(
         firstQuestion: String
     ): String {
 
-        val singleLine =
-            firstQuestion
-                .replace(
-                    Regex("\\s+"),
-                    " "
-                )
-                .trim()
+        val singleLine = firstQuestion
+            .replace(
+                Regex("\\s+"),
+                " "
+            )
+            .trim()
 
         return singleLine
             .take(MAX_TITLE_LENGTH)
             .ifBlank { DEFAULT_TITLE }
     }
 
+    // ============================================
+    // 建立原本 AI 聊天資料表
+    // ============================================
+
     private fun createRequiredTables(
         db: SQLiteDatabase
     ) {
+
+        // 使用者資料表
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS user_accounts (
@@ -555,6 +640,7 @@ class ChatDatabaseHelper(
             """.trimIndent()
         )
 
+        // AI 對話主表
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS ai_chat_sessions (
@@ -572,6 +658,7 @@ class ChatDatabaseHelper(
             """.trimIndent()
         )
 
+        // AI 對話訊息表
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS ai_chat_messages (
@@ -588,6 +675,7 @@ class ChatDatabaseHelper(
             """.trimIndent()
         )
 
+        // 聊天列表查詢索引
         db.execSQL(
             """
             CREATE INDEX IF NOT EXISTS
@@ -599,6 +687,7 @@ class ChatDatabaseHelper(
             """.trimIndent()
         )
 
+        // 訊息查詢索引
         db.execSQL(
             """
             CREATE INDEX IF NOT EXISTS
@@ -611,8 +700,14 @@ class ChatDatabaseHelper(
         )
     }
 
+    // ============================================
+    // 第一次安裝時複製內附資料庫
+    // ============================================
+
     @Synchronized
     private fun copyBundledDatabaseIfNeeded() {
+
+        // 手機裡已有資料庫就不覆蓋
         if (
             databaseFile.exists() &&
             databaseFile.length() > 0L
@@ -622,12 +717,12 @@ class ChatDatabaseHelper(
 
         databaseFile.parentFile?.mkdirs()
 
-        val temporaryFile =
-            File(
-                "${databaseFile.absolutePath}.chat_tmp"
-            )
+        val temporaryFile = File(
+            "${databaseFile.absolutePath}.chat_tmp"
+        )
 
-        runCatching {
+        try {
+
             appContext.assets
                 .open(DATABASE_NAME)
                 .use { input ->
@@ -644,28 +739,36 @@ class ChatDatabaseHelper(
                 target = databaseFile,
                 overwrite = true
             )
-        }
 
-        temporaryFile.delete()
+        } catch (e: Exception) {
+
+            // 如果沒有內附資料庫，
+            // SQLiteOpenHelper 仍可建立必要資料表
+            // 但其他依賴食物資料的功能需要 assets/test1.db
+
+        } finally {
+            temporaryFile.delete()
+        }
     }
 
-    private fun currentUnixSeconds(): Long =
-        System.currentTimeMillis() / 1000L
+    // ============================================
+    // 時間工具
+    // ============================================
+
+    private fun currentUnixSeconds(): Long {
+        return System.currentTimeMillis() / 1000L
+    }
 
     companion object {
-        private const val DATABASE_NAME =
-            "test1.db"
 
-        private const val DATABASE_VERSION =
-            1
+        private const val DATABASE_NAME = "test1.db"
 
-        private const val LOCAL_ACCOUNT =
-            "local_user"
+        private const val DATABASE_VERSION = 1
 
-        private const val DEFAULT_TITLE =
-            "新對話"
+        private const val LOCAL_ACCOUNT = "local_user"
 
-        private const val MAX_TITLE_LENGTH =
-            24
+        private const val DEFAULT_TITLE = "新對話"
+
+        private const val MAX_TITLE_LENGTH = 24
     }
 }
